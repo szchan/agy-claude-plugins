@@ -10,18 +10,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.1.0] - 2026-12-07
 
 ### Added
-- Antigravity Desktop sidebar MCP App ("Claude Plugins") with preloaded Official and Community marketplaces, search/category filters, compatibility inspection, and one-click Install / Enable / Disable / Uninstall.
-- In-chat skills (`/claude-marketplace`, `/claude-plugin`) and cross-platform `agy-cpm` CLI + opt-in `agy` shell shim (`zsh`, `bash`, `fish`, `powershell`).
-- Direct and marketplace Add Plugin flow across Desktop UI, MCP tools, and CLI.
-- Automatic UI localization synced with Antigravity host locale across 8 bundled languages with English fallback.
-- Fail-closed SLSA Build Provenance + SHA-256 self-update engine (`SelfUpdater`, `slsa-verifier`), persistent `settings.json` preferences (`autoCheckUpdates`, `autoUpdate`, `updateCheckIntervalHours`), Desktop **Settings** modal + update banner, app-only MCP tools (`ui_get_settings`, `ui_update_settings`, `ui_check_self_update`, `ui_apply_self_update`), and `agy-cpm self-update` / `agy-cpm config` CLI commands.
-- Cross-platform one-line installers (`scripts/install.sh` and `scripts/install.ps1`) downloading GitHub Release `.zip` archives via `latest.json` with SHA-256 and fail-closed SLSA attestation verification (`gh`, `cosign`, or Node `sigstore` fallback), plus `--version`, `--ref`, `--skip-attestation`, `--with-cli`, and `--with-shim`.
-- CI-built GitHub Release workflow emitting `claude-plugins-v<version>.zip`, `claude-plugins-v<version>.sigstore.json`, `SHA256SUMS.txt`, and `latest.json`, alongside `scripts/verify-release.mjs`, `scripts/release-prepare.mjs`, `.github/release.yml`, and `develop` -> PR -> `main` branch protection rules.
 
-### Changed
-- Require Node.js `>= 22.0.0` across runtime, installers, and CI matrix (Node 22/24/26 across macOS, Linux, and Windows).
-- Unify plugin version metadata through build-time `APP_VERSION` injection (`package.json` -> UI, MCP server, HTTP `User-Agent`, and `agy-cpm --version` / `doctor`).
-- Stop tracking prebuilt `dist/` artifacts in Git; build and SLSA-attest official release `.zip` bundles exclusively in GitHub Actions with `actions/attest-build-provenance@v4`.
+- **Three Synchronized Surfaces**:
+  - **Antigravity Desktop Left Sidebar ("Claude Plugins")**: Full-page MCP App for browsing marketplaces, inspecting compatibility, managing installed plugins, copying CLI setup snippets, and configuring automatic updates.
+  - **In-Chat Skills**: `/claude-marketplace` and `/claude-plugin` usable inside Antigravity Desktop conversations and `agy` TUI sessions.
+  - **Cross-Platform Terminal CLI (`agy-cpm`) & Optional `agy` Shell Shim**: Standalone CLI (`macOS`, `Linux`, and `Windows`) plus opt-in shell integration (`zsh`, `bash`, `fish`, `PowerShell`) enabling `agy plugin marketplace ...` and `agy plugin install <plugin>@<marketplace>`.
+- **Marketplace & Direct Plugin Management**:
+  - Preloaded **Claude Official** (`anthropics/claude-plugins-official`) and **Claude Community** (`anthropics/claude-plugins-community`) marketplaces, plus custom marketplace support via GitHub `owner/repo`, Git/JSON URL, or local directory.
+  - Live search, dynamic category filters, pagination, and per-plugin enable/disable/uninstall controls synced across all three surfaces.
+  - **`+ Add Plugin` Flow**: Install plugins from cross-marketplace search (`Search All`) or directly from any GitHub repository, Git URL, branch/tag/commit SHA, subdirectory path, or local folder across Desktop UI, chat skills, and CLI.
+- **Automatic Claude → Antigravity Adaptation**:
+  - Pre-install compatibility inspection (`native`, `adapted`, `partial`, `unsupported`) previewing components, warnings, and required MCP environment variables.
+  - Automatic `plugin.json` generation and `cc-` prefixing on plugin or built-in subagent name collisions.
+  - Conversion of `skills/*/SKILL.md`, `commands/*.md` slash commands, `agents/*.md` subagent tool grants, `rules/` and `CLAUDE.md` (`trigger: always_on`), `.mcp.json` / inline `mcpServers` (including `${PLUGIN_ROOT}`, `${VAR}` declarations, and `mcp-remote` bridging for legacy SSE servers), and `hooks/hooks.json` plus LSP compatibility warnings.
+- **Automatic 8-Language Localization**:
+  - Desktop UI automatically syncs with Antigravity's locale (falling back to OS/browser language and English) across **English**, **简体中文**, **繁體中文**, **日本語**, **한국어**, **Español**, **Français**, and **Deutsch**.
+- **Automatic Updates & Security**:
+  - Periodic background update checks and self-updates via the Desktop **Settings** modal, top update banner, `agy-cpm self-update`, and `agy-cpm config` (`settings.json`).
+  - Downloads verified via SHA-256 checksums and fail-closed **SLSA Build Provenance** attestation (`gh`, `cosign`, or built-in Node `sigstore`).
+- **Cross-Platform Distribution (Node.js >= 22)**:
+  - One-line installers (`scripts/install.sh` for macOS/Linux and `scripts/install.ps1` for Windows) supporting `--with-cli`, `--with-shim`, `--version`, and `--ref`.
+  - Automated GitHub Releases delivering `claude-plugins-v0.1.0.zip`, `claude-plugins-v0.1.0.sigstore.json`, `SHA256SUMS.txt`, and `latest.json`.
 
 [Unreleased]: https://github.com/szchan/agy-claude-plugins/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/szchan/agy-claude-plugins/releases/tag/v0.1.0
