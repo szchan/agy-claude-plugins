@@ -34,7 +34,7 @@ export function resolveDataDir(
   env: NodeJS.ProcessEnv = process.env,
   homedir: string = os.homedir()
 ): string {
-  const p = platform === 'win32' ? path.win32 : path;
+  const p = platform === 'win32' ? path.win32 : path.posix;
   if (override) return p.resolve(override);
   if (env.AGY_CPM_DATA_DIR) return p.resolve(env.AGY_CPM_DATA_DIR);
   if (env.XDG_CONFIG_HOME) return p.join(env.XDG_CONFIG_HOME, 'agy-claude-plugins');

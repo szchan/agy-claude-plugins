@@ -1068,7 +1068,7 @@ var DEFAULT_MARKETPLACES = [
   }
 ];
 function resolveDataDir(override, platform = process.platform, env = process.env, homedir = os5.homedir()) {
-  const p = platform === "win32" ? path6.win32 : path6;
+  const p = platform === "win32" ? path6.win32 : path6.posix;
   if (override) return p.resolve(override);
   if (env.AGY_CPM_DATA_DIR) return p.resolve(env.AGY_CPM_DATA_DIR);
   if (env.XDG_CONFIG_HOME) return p.join(env.XDG_CONFIG_HOME, "agy-claude-plugins");
