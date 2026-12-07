@@ -1,0 +1,13 @@
+#!/usr/bin/env node
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const entry = path.resolve(__dirname, '../dist/agy-cpm.mjs');
+
+const mod = await import(pathToFileURL(entry).href);
+const res = await mod.runCli(process.argv.slice(2));
+if (res.stdout) process.stdout.write(res.stdout);
+if (res.stderr) process.stderr.write(res.stderr);
+process.exit(res.exitCode);

@@ -1,0 +1,14 @@
+{
+  "name": "claude-plugins",
+  "displayName": "Claude Plugins",
+  "version": "0.1.0",
+  "description": "Browse Claude Code official, community, and custom plugin marketplaces, and install, enable, disable, or uninstall Claude plugins directly from Antigravity Desktop and CLI.",
+  "logo": "assets/logo.svg",
+  "homepage": "https://github.com/szchan/agy-claude-plugins",
+  "repository": "https://github.com/szchan/agy-claude-plugins",
+  "suggestedPrompts": [
+    "Browse available plugins in the Claude official marketplace",
+    "Add a custom Claude plugin marketplace from GitHub",
+    "Install a plugin from claude-plugins-official into Antigravity"
+  ]
+}

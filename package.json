@@ -1,0 +1,57 @@
+{
+  "name": "agy-claude-plugins",
+  "version": "0.1.0",
+  "description": "Manage Claude Code plugin marketplaces and install Claude plugins directly in Antigravity Desktop and CLI.",
+  "license": "MIT",
+  "homepage": "https://github.com/szchan/agy-claude-plugins",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/szchan/agy-claude-plugins.git"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "files": [
+    "plugin.json",
+    "mcp_config.json",
+    "README.md",
+    "LICENSE",
+    "assets",
+    "skills",
+    "bin",
+    "dist"
+  ],
+  "bin": {
+    "agy-cpm": "./bin/agy-cpm"
+  },
+  "scripts": {
+    "build": "npm run build:ui && npm run build:node",
+    "build:ui": "vite build",
+    "build:node": "node scripts/build-node.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "validate": "node scripts/validate-plugin.mjs",
+    "install:agy": "node scripts/install-local.mjs",
+    "package:zip": "node scripts/package-release.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^1.0.0",
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "zod": "^3.24.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.8.0",
+    "vite": "^6.2.0",
+    "vite-plugin-singlefile": "^2.2.0",
+    "vitest": "^3.1.0"
+  }
+}
