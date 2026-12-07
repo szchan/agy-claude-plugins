@@ -10,6 +10,7 @@ import {
 } from '@modelcontextprotocol/ext-apps/server';
 import { z } from 'zod';
 import { ClaudePluginManager } from '../core/manager.js';
+import { APP_VERSION } from '../core/version.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -62,7 +63,7 @@ function errorResult(err: unknown) {
 export function createServer(manager = new ClaudePluginManager()): McpServer {
   const server = new McpServer({
     name: 'claude-plugins',
-    version: '0.1.0',
+    version: APP_VERSION,
   });
 
   // 1. Register the single-file MCP App HTML resource

@@ -22,10 +22,14 @@
 
 ### 方式一：一键安装脚本（macOS / Linux）
 
+安装脚本默认会通过 `latest.json` 下载最新正式 GitHub Release `.zip` 并校验 SHA-256：
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/szchan/agy-claude-plugins/main/scripts/install.sh | bash -s -- --with-cli --with-shim
 ```
 
+- 如需安装指定版本，可传入 `--version <x.y.z>`。
+- 如需直接从 GitHub 指定分支或源码安装（非 Release），可传入 `--ref <branch|tag>`（如 `--ref develop`）。
 - 如果只需要 Desktop 侧边栏、对话内 Skills 和独立的 `agy-cpm` CLI，去掉 `--with-shim`。
 - 如果只需要 Antigravity Desktop 插件和 Skills，去掉 `--with-cli`。
 
@@ -36,17 +40,23 @@ $script = Invoke-RestMethod "https://raw.githubusercontent.com/szchan/agy-claude
 & ([scriptblock]::Create($script)) -WithCli -WithShim
 ```
 
+- 支持 `-Version <x.y.z>` 安装指定 Release，或 `-Ref <branch|tag>` 从源码分支安装。
+
 ### 方式三：通过 GitHub Release `.zip` 或 `git clone` 安装
 
 **从 Release 压缩包安装（`claude-plugins-vX.Y.Z.zip`）：**
 ```bash
+# 可选：使用 GitHub CLI 校验 SLSA 构建来源证明
+gh attestation verify claude-plugins-v0.1.0.zip --repo szchan/agy-claude-plugins
+
 agy plugin install /path/to/claude-plugins-v0.1.0.zip
 ```
 
-**从源码安装（仓库已提交 `dist/`，无需本地编译即可直接安装）：**
+**从源码安装（`git clone`）：**
 ```bash
 git clone https://github.com/szchan/agy-claude-plugins.git
 cd agy-claude-plugins
+npm ci && npm run build
 npm run install:agy
 ```
 

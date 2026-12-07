@@ -1,0 +1,47 @@
+name: Protect Main
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  guard-main:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Enforce PR source branch policy for main
+        if: github.event_name == 'pull_request'
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          if ! [[ "$HEAD_REF" =~ ^(develop|release/.+|hotfix/.+)$ ]]; then
+            echo "::error::Pull requests targeting main must come from develop, release/*, or hotfix/* (got '$HEAD_REF')."
+            exit 1
+          fi
+          echo "Allowed PR source branch '$HEAD_REF' -> main."
+
+      - name: Reject direct pushes to main without a merged PR
+        if: github.event_name == 'push'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { data: prs } = await github.rest.repos.listPullRequestsAssociatedWithCommit({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              commit_sha: context.sha,
+            });
+            const mergedToMain = prs.some((pr) => pr.base.ref === 'main' && pr.merged_at);
+            if (!mergedToMain) {
+              core.setFailed(
+                `Direct push to main detected for commit ${context.sha} without a merged PR. ` +
+                `Enable the repository ruleset in .github/rulesets/protect-main.json to block direct pushes.`
+              );
+            } else {
+              core.info(`Commit ${context.sha} landed on main via merged PR.`);
+            }

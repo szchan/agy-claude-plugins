@@ -55,26 +55,48 @@ When changing `src/mcp/` or `src/core/`, run `npm run build` and restart the `cl
 
 ---
 
-## Packaging & Release Workflow
+## Branching & Packaging / Release Workflow
 
-1. **Always commit rebuilt `dist/` artifacts** (`dist/ui/index.html`, `dist/mcp-server.mjs`, `dist/agy-cpm.mjs`) whenever `src/` changes. Committing `dist/` keeps `git clone` and one-line GitHub installs zero-build across macOS, Windows, and Linux.
-2. Bump `"version"` in both `package.json` and `plugin.json` together.
-3. Run full local checks before tagging:
+1. **Develop on `develop`, never push directly to `main`**:
+   - All feature and release preparation work happens on `develop` (or short-lived branches merged into `develop`) and lands on `main` via Pull Request.
+   - [`.github/workflows/protect-main.yml`](./.github/workflows/protect-main.yml) rejects PRs into `main` from non-release branches and fails loudly on direct pushes without a merged PR.
+   - To enforce this at the GitHub repository level, apply the declarative ruleset [`.github/rulesets/protect-main.json`](./.github/rulesets/protect-main.json):
+     ```bash
+     gh api repos/szchan/agy-claude-plugins/rulesets \
+       --method POST \
+       --input .github/rulesets/protect-main.json
+     ```
+2. **Do not commit `dist/` or `release/`**: Both directories are gitignored. End-user release `.zip` archives are built exclusively by GitHub Actions so every release carries verifiable SLSA build provenance.
+3. **Prepare a release on `develop`**:
+   - Ensure `CHANGELOG.md` has all notable changes under `## [Unreleased]`.
+   - Run the release preparation helper (updates `package.json`, `plugin.json`, `package-lock.json`, and moves `## [Unreleased]` into `## [<version>] - YYYY-MM-DD`):
+     ```bash
+     npm run release:prepare -- patch   # or minor / major / 0.2.0
+     ```
+4. **Run full local verification gates before opening a PR to `main`**:
    ```bash
    npm run typecheck
    npm run build
    npm test
    npm run validate
    npm run package:zip
+   npm run verify:release
    agy plugin validate --strict release/claude-plugins-v<version>.zip
    ```
    On macOS/Linux, also check the shell installer syntax:
    ```bash
    bash -n scripts/install.sh
    ```
-4. Tag and push (`v<version>`):
+5. **Merge PR into `main`, then tag `v<version>` on `main`**:
    ```bash
+   git checkout main
+   git pull origin main
    git tag v<version>
-   git push origin main --tags
+   git push origin v<version>
    ```
-   GitHub Actions ([`.github/workflows/release.yml`](./.github/workflows/release.yml)) automatically runs checks, builds `release/claude-plugins-v<version>.zip`, and attaches it to the GitHub Release.
+   - Semver prerelease tags containing a hyphen (e.g. `v0.2.0-rc.1`) are automatically marked `prerelease: true` so they do not override `/releases/latest`.
+   - GitHub Actions ([`.github/workflows/release.yml`](./.github/workflows/release.yml)) runs checks, builds `claude-plugins-v<version>.zip`, `SHA256SUMS.txt`, and `latest.json`, signs SLSA build provenance attestations (`actions/attest-build-provenance`), and publishes the GitHub Release.
+   - Users and maintainers can verify downloaded release artifacts with:
+     ```bash
+     gh attestation verify claude-plugins-v<version>.zip --repo szchan/agy-claude-plugins
+     ```

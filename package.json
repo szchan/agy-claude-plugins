@@ -34,7 +34,9 @@
     "test:watch": "vitest",
     "validate": "node scripts/validate-plugin.mjs",
     "install:agy": "node scripts/install-local.mjs",
-    "package:zip": "node scripts/package-release.mjs"
+    "package:zip": "node scripts/package-release.mjs",
+    "verify:release": "node scripts/verify-release.mjs",
+    "release:prepare": "node scripts/release-prepare.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/ext-apps": "^1.0.0",

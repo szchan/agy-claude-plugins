@@ -22,10 +22,14 @@ Bring the **Claude Code Plugin Marketplace** ecosystem into **Google Antigravity
 
 ### Option 1: One-Line Installer (macOS / Linux)
 
+By default, the installer fetches the latest verified GitHub Release `.zip` via `latest.json` and verifies its SHA-256 checksum:
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/szchan/agy-claude-plugins/main/scripts/install.sh | bash -s -- --with-cli --with-shim
 ```
 
+- Pass `--version <x.y.z>` to install a specific release version.
+- Pass `--ref <branch|tag>` (e.g. `--ref develop`) to install directly from a GitHub branch/source archive instead of a Release.
 - Omit `--with-shim` if you only want the Desktop sidebar, in-chat skills, and standalone `agy-cpm` CLI.
 - Omit `--with-cli` if you only want the Antigravity Desktop plugin & skills.
 
@@ -36,17 +40,23 @@ $script = Invoke-RestMethod "https://raw.githubusercontent.com/szchan/agy-claude
 & ([scriptblock]::Create($script)) -WithCli -WithShim
 ```
 
+- Pass `-Version <x.y.z>` for a specific release, or `-Ref <branch|tag>` to install from a source branch.
+
 ### Option 3: Install from GitHub Release `.zip` or `git clone`
 
 **From a Release zip (`claude-plugins-vX.Y.Z.zip`):**
 ```bash
+# Optional: verify SLSA build provenance attestation with GitHub CLI
+gh attestation verify claude-plugins-v0.1.0.zip --repo szchan/agy-claude-plugins
+
 agy plugin install /path/to/claude-plugins-v0.1.0.zip
 ```
 
-**From source (`git clone`, zero-build since `dist/` is committed, or rebuild locally):**
+**From source (`git clone`):**
 ```bash
 git clone https://github.com/szchan/agy-claude-plugins.git
 cd agy-claude-plugins
+npm ci && npm run build
 npm run install:agy
 ```
 

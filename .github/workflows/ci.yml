@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
-    branches: [main]
+    branches: [main, develop]
 
 jobs:
   test-and-package:
@@ -29,6 +29,24 @@ jobs:
       - run: npm run build
       - run: npm test
       - run: npm run package:zip
+      - run: npm run verify:release
+
       - name: Verify shell installer syntax
         if: runner.os != 'Windows'
         run: bash -n scripts/install.sh
+
+      - name: Verify PowerShell installer syntax
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $errors = $null
+          $tokens = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path "scripts/install.ps1"),
+            [ref]$tokens,
+            [ref]$errors
+          ) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error $_.ToString() }
+            exit 1
+          }

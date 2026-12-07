@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { buildExecEnv, CliAgyBridge } from '../core/agy-bridge.js';
 import { ClaudePluginManager } from '../core/manager.js';
+import { APP_VERSION } from '../core/version.js';
 import {
   detectDefaultShell,
   generateShellInit,
@@ -33,6 +34,7 @@ Usage:
 
   agy-cpm shell-init [zsh|bash|fish|powershell]
   agy-cpm doctor [--json]
+  agy-cpm --version
   agy-cpm help
 
 Examples:
@@ -109,6 +111,10 @@ export async function runCli(
   const { positional, flags } = parseFlags(argv);
   const cmd = positional[0];
 
+  if (!flags['is-claude-marketplace'] && (cmd === 'version' || cmd === '-v' || flags.version)) {
+    return { exitCode: 0, stdout: `${APP_VERSION}\n`, stderr: '' };
+  }
+
   if (!flags['is-claude-marketplace'] && (!cmd || cmd === 'help' || flags.help || cmd === '-h')) {
     return { exitCode: 0, stdout: HELP_TEXT, stderr: '' };
   }
@@ -151,6 +157,7 @@ export async function runCli(
       ]);
       const marketplaces = manager.listMarketplaces();
       const info = {
+        pluginVersion: APP_VERSION,
         platform: process.platform,
         arch: process.arch,
         nodeVersion: process.version,
@@ -169,6 +176,7 @@ export async function runCli(
       }
 
       const lines = [
+        `Plugin:        claude-plugins v${info.pluginVersion}`,
         `Platform:      ${info.platform} (${info.arch})`,
         `Node.js:       ${info.nodeVersion}`,
         `agy CLI:       ${info.agyBinary} (${info.agyReachable ? info.agyVersion : 'NOT FOUND / unreachable'})`,

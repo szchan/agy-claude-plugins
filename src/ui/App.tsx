@@ -7,6 +7,7 @@ import type {
   InstalledPluginSummary,
   MarketplaceConfig,
 } from '../core/types';
+import { APP_VERSION } from '../core/version';
 import { useI18n } from './i18n/useI18n';
 
 type InstalledSummary = InstalledPluginSummary;
@@ -168,7 +169,7 @@ export function App() {
   }, []);
 
   const { app, isConnected, error: connectError } = useApp({
-    appInfo: { name: 'Claude Plugins', version: '0.1.0' },
+    appInfo: { name: 'Claude Plugins', version: APP_VERSION },
     capabilities: {},
     onAppCreated: (createdApp) => {
       createdApp.ontoolresult = (result) => {

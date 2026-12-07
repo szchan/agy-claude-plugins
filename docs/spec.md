@@ -151,7 +151,8 @@ All three surfaces (Desktop UI, skills, CLI) share one state directory:
 - `agy-cpm install <plugin[@marketplace] | owner/repo | url | path> [--marketplace <id>] [--ref <ref>] [--subpath <dir>] [--name <target>] [--no-prefix] [--dry-run]`
 - `agy-cpm uninstall <name>` | `enable <name>` | `disable <name>` | `list [--json]`
 - `agy-cpm shell-init [zsh|bash|fish|powershell]` (aliases: `pwsh`, `ps1`; defaults via OS/shell detection)
-- `agy-cpm doctor [--json]`
+- `agy-cpm doctor [--json]` (includes `pluginVersion`)
+- `agy-cpm --version` / `-v` / `version`
 - Internal check: `agy-cpm --is-claude-marketplace <id>` (exits `0` only for registered non-Antigravity marketplaces)
 
 ### Opt-in Shell Shim Guarantees
@@ -167,5 +168,27 @@ Generated `agy` wrapper functions (`zsh`, `bash`, `fish`, `powershell`):
 
 - **Supported platforms**: macOS (`darwin`), Linux (`linux`), Windows (`win32`), Node.js `>= 20.0.0`.
 - **Lean runtime package**: `plugin.json`, `mcp_config.json`, `README.md`, `LICENSE`, `assets/`, `skills/`, `bin/` (`agy-cpm`, `agy-cpm.cmd`, `agy-cpm.ps1`), `dist/` (`mcp-server.mjs`, `agy-cpm.mjs`, `ui/index.html`).
-- **Release zip**: `release/claude-plugins-v<version>.zip` stages runtime items at archive root so `agy plugin validate --strict <zip>` and `agy plugin install <zip>` succeed directly.
-- **Installers**: `scripts/install.sh` (macOS/Linux) and `scripts/install.ps1` (Windows) support zero-build installation from GitHub or local checkout, with optional `--with-cli`/`-WithCli` and `--with-shim`/`-WithShim`.
+- **GitHub Release Artifacts (CI-built + SLSA-attested)**:
+  - `claude-plugins-v<version>.zip`: stages runtime items at archive root so `agy plugin validate --strict <zip>` and `agy plugin install <zip>` succeed directly.
+  - `SHA256SUMS.txt`: standard `<sha256>  claude-plugins-v<version>.zip` checksum file.
+  - `latest.json`: machine-readable release manifest (`schemaVersion: 1`) fetched via `https://github.com/<repo>/releases/latest/download/latest.json` (avoiding GitHub REST API rate limits) for installers and self-update checks:
+    ```json
+    {
+      "schemaVersion": 1,
+      "name": "claude-plugins",
+      "version": "0.1.0",
+      "tag": "v0.1.0",
+      "publishedAt": "2026-12-07T00:00:00.000Z",
+      "minNodeVersion": "20.0.0",
+      "releaseUrl": "https://github.com/szchan/agy-claude-plugins/releases/tag/v0.1.0",
+      "notes": "...",
+      "asset": {
+        "name": "claude-plugins-v0.1.0.zip",
+        "url": "https://github.com/szchan/agy-claude-plugins/releases/download/v0.1.0/claude-plugins-v0.1.0.zip",
+        "sha256": "<64-hex>",
+        "size": 364027
+      }
+    }
+    ```
+  - Semver prerelease tags (`vX.Y.Z-<pre>`) publish with `prerelease: true` so they do not overwrite `/releases/latest`.
+- **Installers**: `scripts/install.sh` (macOS/Linux) and `scripts/install.ps1` (Windows) default to downloading the latest GitHub Release `.zip` via `latest.json` with SHA-256 verification, support `--version`/`-Version` for pinned releases and `--ref`/`-Ref` for explicit branch/source installs, and support `--with-cli`/`-WithCli` and `--with-shim`/`-WithShim`.
