@@ -11,7 +11,7 @@
   <a href="https://github.com/szchan/agy-claude-plugins/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/szchan/agy-claude-plugins/ci.yml?branch=main&label=CI" alt="CI" /></a>
   <img src="https://img.shields.io/badge/Node.js-%3E%3D22-339933?logo=node.js&logoColor=white" alt="Node.js >= 22" />
   <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux-555" alt="macOS | Windows | Linux" />
-  <img src="https://img.shields.io/badge/SLSA-Build%20Provenance-4A90E2" alt="SLSA Build Provenance" />
+  <a href="https://slsa.dev/"><img src="https://img.shields.io/badge/SLSA-Build%20Provenance-4A90E2" alt="SLSA Build Provenance" /></a>
   <a href="../../LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue" alt="License: MIT" /></a>
 </p>
 
@@ -61,7 +61,8 @@
 - **任意のソースから直接インストール（`+ Add Plugin`）**：マーケットプレイス未登録のプラグインでも、GitHub リポジトリ（`owner/repo`）、Git URL、ブランチ／タグ／コミット SHA、サブディレクトリ、ローカルフォルダを指定してそのまま導入できます。
 - **インストール前の互換性診断 & 名前衝突の保護**：含まれるスキル、コマンド、サブエージェント、MCP サーバー、Hooks、必要な環境変数を事前に確認でき、Antigravity 既存プラグインと名前が重複する場合は自動で `cc-` プレフィックスを付与します。
 - **Antigravity と連動する 8 言語 UI**：ホストの言語設定（未設定時は OS/ブラウザ言語や英語にフォールバック）に合わせ、日本語・English・简体中文・繁體中文・한국어・Español・Français・Deutsch に自動対応します。
-- **検証済みの自動アップデート**：デフォルトで 6 時間ごとに GitHub Releases をバックグラウンド確認し、署名・チェックサム検証済みパッケージを自動適用。上部のバナーから再起動案内を受け取れ、**Settings** からいつでも調整可能です。
+- **Antigravity と一体化したネイティブな見た目**：Antigravity のライト／ダークテーマやデザインスタイルに自動追従し、違和感のない一貫した操作体験を提供します。
+- **サプライチェーン攻撃に強いインストール＆自動アップデート**：インストールとバックグラウンド更新に [SLSA Build Provenance](https://slsa.dev/) 検証を採用。デフォルトで 6 時間ごとに GitHub Releases を確認し、上部バナーで再起動を案内します（**Settings** からいつでも変更可能）。
 
 ---
 

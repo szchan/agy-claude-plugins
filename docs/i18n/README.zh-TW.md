@@ -11,7 +11,7 @@
   <a href="https://github.com/szchan/agy-claude-plugins/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/szchan/agy-claude-plugins/ci.yml?branch=main&label=CI" alt="CI" /></a>
   <img src="https://img.shields.io/badge/Node.js-%3E%3D22-339933?logo=node.js&logoColor=white" alt="Node.js >= 22" />
   <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux-555" alt="macOS | Windows | Linux" />
-  <img src="https://img.shields.io/badge/SLSA-Build%20Provenance-4A90E2" alt="SLSA Build Provenance" />
+  <a href="https://slsa.dev/"><img src="https://img.shields.io/badge/SLSA-Build%20Provenance-4A90E2" alt="SLSA Build Provenance" /></a>
   <a href="../../LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue" alt="License: MIT" /></a>
 </p>
 
@@ -61,7 +61,8 @@
 - **任意來源直接安裝（`+ Add Plugin`）**：無須市場收錄，直接輸入 GitHub 儲存庫（`owner/repo`）、Git URL、指定分支／Tag／Commit SHA、子目錄路徑或本機資料夾即可預覽並安裝。
 - **安裝前相容性檢測與衝突防護**：安裝前顯示內含的 Skills、指令、子代理、MCP 伺服器、Hooks 與所需環境變數；若偵測到與現有 Antigravity 外掛同名，自動加上 `cc-` 前綴避免覆蓋。
 - **8 國語言自動跟隨**：桌面端介面自動同步 Antigravity 語言設定（未設定時回退系統語言與英文），支援繁體中文、简体中文、English、日本語、한국어、Español、Français、Deutsch。
-- **安全可信的背景自動更新**：預設每 6 小時檢查一次 GitHub Releases 並自動完成驗證更新，頂部輕提示條通知重啟套用，也可隨時在 **Settings** 中自訂。
+- **原生一致的 Antigravity 視覺體驗**：自動跟隨 Antigravity 的淺色 / 深色主題與配色風格切換，與宿主介面渾然一體。
+- **抗供應鏈攻擊的安全安裝與自動更新**：採用 [SLSA Build Provenance](https://slsa.dev/) 抗供應鏈攻擊技術保護每次安裝與更新；預設每 6 小時背景檢查 GitHub Releases，透過頂部輕提示條通知重啟套用，並可隨時在 **Settings** 中自訂。
 
 ---
 

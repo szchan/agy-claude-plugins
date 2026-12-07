@@ -11,7 +11,7 @@
   <a href="https://github.com/szchan/agy-claude-plugins/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/szchan/agy-claude-plugins/ci.yml?branch=main&label=CI" alt="CI" /></a>
   <img src="https://img.shields.io/badge/Node.js-%3E%3D22-339933?logo=node.js&logoColor=white" alt="Node.js >= 22" />
   <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux-555" alt="macOS | Windows | Linux" />
-  <img src="https://img.shields.io/badge/SLSA-Build%20Provenance-4A90E2" alt="SLSA Build Provenance" />
+  <a href="https://slsa.dev/"><img src="https://img.shields.io/badge/SLSA-Build%20Provenance-4A90E2" alt="SLSA Build Provenance" /></a>
   <a href="../../LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue" alt="License: MIT" /></a>
 </p>
 
@@ -61,7 +61,8 @@ Alles bleibt synchron: Marketplaces oder installierte Plugins erscheinen sofort 
 - **Direktinstallation aus jeder Quelle (`+ Add Plugin`)**: Installiere eigenständige Plugins direkt aus einem GitHub-Repository (`owner/repo`), einer Git-URL, einem bestimmten Branch/Tag/Commit-SHA, Unterverzeichnis oder lokalen Ordner — ganz ohne Marketplace-Eintrag.
 - **Kompatibilitätsprüfung & Namensschutz vorab**: Prüfe vor der Installation enthaltene Skills, Befehle, Subagents, MCP-Server, Hooks und benötigte Umgebungsvariablen; bei Namenskollisionen in Antigravity wird automatisch ein `cc-`-Präfix gesetzt.
 - **8-sprachige Oberfläche synchron mit Antigravity**: Passt sich automatisch an die Sprache von Antigravity an (mit System-/Browser- und Englisch-Fallback) für Deutsch, English, 简体中文, 繁體中文, 日本語, 한국어, Español und Français.
-- **Verifizierte automatische Updates**: Prüft standardmäßig alle 6 Stunden im Hintergrund auf neue GitHub Releases, verifiziert Downloads vor dem Anwenden, zeigt bei Bedarf ein dezentes Neustart-Banner und lässt sich in **Settings** frei anpassen.
+- **Natives Antigravity-Erscheinungsbild**: Passt sich automatisch an das helle und dunkle Design sowie den visuellen Stil von Antigravity an — für ein durchgängig konsistentes Erlebnis.
+- **Lieferketten-geschützte Installation & Auto-Updates**: Nutzt [SLSA Build Provenance](https://slsa.dev/) zum Schutz vor Supply-Chain-Angriffen bei jeder Installation und Aktualisierung — prüft standardmäßig alle 6 Stunden auf GitHub Releases, informiert per dezentem Banner und lässt sich in **Settings** frei steuern.
 
 ---
 

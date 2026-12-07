@@ -11,7 +11,7 @@
   <a href="https://github.com/szchan/agy-claude-plugins/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/szchan/agy-claude-plugins/ci.yml?branch=main&label=CI" alt="CI" /></a>
   <img src="https://img.shields.io/badge/Node.js-%3E%3D22-339933?logo=node.js&logoColor=white" alt="Node.js >= 22" />
   <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux-555" alt="macOS | Windows | Linux" />
-  <img src="https://img.shields.io/badge/SLSA-Build%20Provenance-4A90E2" alt="SLSA Build Provenance" />
+  <a href="https://slsa.dev/"><img src="https://img.shields.io/badge/SLSA-Build%20Provenance-4A90E2" alt="SLSA Build Provenance" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue" alt="License: MIT" /></a>
 </p>
 
@@ -61,7 +61,8 @@ Everything stays in sync — marketplaces you add or plugins you install in one 
 - **Direct Plugin Installation (`+ Add Plugin`)**: Install standalone plugins directly from any GitHub repository (`owner/repo`), Git URL, specific branch/tag/commit SHA, subdirectory, or local directory — no marketplace listing required.
 - **Pre-Install Compatibility Preview & Conflict Safety**: Inspect bundled skills, commands, subagents, MCP servers, hooks, and required environment variables before installing, with automatic `cc-` prefixing if a plugin name already exists in Antigravity.
 - **8-Language UI Synced with Antigravity**: Automatically matches Antigravity's interface language (with OS/browser and English fallback) across English, 简体中文, 繁體中文, 日本語, 한국어, Español, Français, and Deutsch.
-- **Verified Automatic Updates**: Checks GitHub Releases in the background every 6 hours by default, verifies downloads before applying them, notifies you with a subtle top banner, and gives you full control inside **Settings**.
+- **Native Antigravity Look & Feel**: Automatically follows Antigravity's light and dark themes and visual styling for a seamless, consistent native experience.
+- **Supply-Chain Verified Installs & Auto-Updates**: Uses [SLSA Build Provenance](https://slsa.dev/) (anti-supply-chain-attack verification) for installs and background updates — checks GitHub Releases every 6 hours by default, notifies you with a subtle top banner, and gives you full control in **Settings**.
 
 ---
 
