@@ -125,9 +125,9 @@ export function parseRepoSlug(repoField) {
 }
 
 export function parseMinNodeVersion(enginesNode) {
-  if (typeof enginesNode !== 'string') return '20.0.0';
+  if (typeof enginesNode !== 'string') return '22.0.0';
   const match = /(\d+\.\d+\.\d+|\d+)/.exec(enginesNode);
-  if (!match) return '20.0.0';
+  if (!match) return '22.0.0';
   const ver = match[1];
   return ver.includes('.') ? ver : `${ver}.0.0`;
 }
@@ -181,7 +181,7 @@ export function buildReleaseManifest({
   sha256,
   size,
   publishedAt,
-  minNodeVersion = '20.0.0',
+  minNodeVersion = '22.0.0',
   notes = '',
 }) {
   const cleanVersion = version.replace(/^v/, '');

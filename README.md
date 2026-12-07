@@ -12,7 +12,7 @@ Bring the **Claude Code Plugin Marketplace** ecosystem into **Google Antigravity
 
 ## Requirements
 
-- **Node.js >= 20**
+- **Node.js >= 22**
 - **Git** (used to fetch `git-subdir` and repository-backed Claude plugins)
 - **Antigravity Desktop / CLI (`agy`)**
 

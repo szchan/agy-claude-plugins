@@ -12,7 +12,7 @@
 
 ## 环境要求
 
-- **Node.js >= 20**
+- **Node.js >= 22**
 - **Git**（用于拉取 `git-subdir` 与 Git 仓库形式的 Claude 插件）
 - **Antigravity Desktop / CLI（`agy`）**
 

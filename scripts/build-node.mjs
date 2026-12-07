@@ -12,7 +12,7 @@ const pkg = JSON.parse(
 const sharedConfig = {
   bundle: true,
   platform: 'node',
-  target: 'node20',
+  target: 'node22',
   format: 'esm',
   sourcemap: false,
   define: {

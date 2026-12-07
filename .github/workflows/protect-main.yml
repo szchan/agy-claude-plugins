@@ -28,7 +28,7 @@ jobs:
 
       - name: Reject direct pushes to main without a merged PR
         if: github.event_name == 'push'
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         with:
           script: |
             const { data: prs } = await github.rest.repos.listPullRequestsAssociatedWithCommit({

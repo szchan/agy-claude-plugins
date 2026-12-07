@@ -181,7 +181,7 @@ describe('release-utils helpers', () => {
       sha256: 'a'.repeat(64),
       size: 123456,
       publishedAt: '2026-12-08T00:00:00Z',
-      minNodeVersion: '20.0.0',
+      minNodeVersion: '22.0.0',
       notes: '### Added\n- Something new',
     });
 
@@ -191,7 +191,7 @@ describe('release-utils helpers', () => {
       version: '0.2.0',
       tag: 'v0.2.0',
       publishedAt: '2026-12-08T00:00:00Z',
-      minNodeVersion: '20.0.0',
+      minNodeVersion: '22.0.0',
       releaseUrl: 'https://github.com/szchan/agy-claude-plugins/releases/tag/v0.2.0',
       notes: '### Added\n- Something new',
       asset: {

@@ -28,9 +28,9 @@
         "do_not_enforce_on_create": false,
         "required_status_checks": [
           { "context": "guard-main" },
-          { "context": "test-and-package (ubuntu-latest, 22)" },
-          { "context": "test-and-package (macos-latest, 22)" },
-          { "context": "test-and-package (windows-latest, 22)" }
+          { "context": "test-and-package (ubuntu-latest, 24)" },
+          { "context": "test-and-package (macos-latest, 24)" },
+          { "context": "test-and-package (windows-latest, 24)" }
         ]
       }
     }

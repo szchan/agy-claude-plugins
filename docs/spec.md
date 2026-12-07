@@ -166,7 +166,7 @@ Generated `agy` wrapper functions (`zsh`, `bash`, `fish`, `powershell`):
 
 ## 7. Cross-Platform & Distribution Requirements
 
-- **Supported platforms**: macOS (`darwin`), Linux (`linux`), Windows (`win32`), Node.js `>= 20.0.0`.
+- **Supported platforms**: macOS (`darwin`), Linux (`linux`), Windows (`win32`), Node.js `>= 22.0.0`.
 - **Lean runtime package**: `plugin.json`, `mcp_config.json`, `README.md`, `LICENSE`, `assets/`, `skills/`, `bin/` (`agy-cpm`, `agy-cpm.cmd`, `agy-cpm.ps1`), `dist/` (`mcp-server.mjs`, `agy-cpm.mjs`, `ui/index.html`).
 - **GitHub Release Artifacts (CI-built + SLSA-attested)**:
   - `claude-plugins-v<version>.zip`: stages runtime items at archive root so `agy plugin validate --strict <zip>` and `agy plugin install <zip>` succeed directly.
@@ -179,7 +179,7 @@ Generated `agy` wrapper functions (`zsh`, `bash`, `fish`, `powershell`):
       "version": "0.1.0",
       "tag": "v0.1.0",
       "publishedAt": "2026-12-07T00:00:00.000Z",
-      "minNodeVersion": "20.0.0",
+      "minNodeVersion": "22.0.0",
       "releaseUrl": "https://github.com/szchan/agy-claude-plugins/releases/tag/v0.1.0",
       "notes": "...",
       "asset": {

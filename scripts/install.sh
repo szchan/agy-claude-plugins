@@ -63,7 +63,7 @@ if [ -n "$VERSION" ] && [ -n "$REF" ]; then
 fi
 
 if ! command -v node >/dev/null 2>&1; then
-  echo "Error: Node.js (>= 20) is required." >&2
+  echo "Error: Node.js (>= 22) is required." >&2
   exit 1
 fi
 

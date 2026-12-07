@@ -11,7 +11,7 @@ Before making substantive changes, read:
 
 ## Prerequisites
 
-- **Node.js >= 20** (tested on Node 20 and 22)
+- **Node.js >= 22** (tested on Node 22, 24, and 26)
 - **npm** (comes with Node.js)
 - **Git**
 - **Antigravity CLI (`agy`)** (optional for unit tests, required for `npm run validate` and live Desktop/CLI verification)

@@ -19,7 +19,7 @@ if ($Version -and $Ref) {
 }
 
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
-    throw "Node.js (>= 20) is required. Please install Node.js first."
+    throw "Node.js (>= 22) is required. Please install Node.js first."
 }
 
 function Resolve-AgyBinary {
