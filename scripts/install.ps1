@@ -22,6 +22,12 @@ if ($Version -and $Ref) {
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
     throw "Node.js (>= 22) is required. Please install Node.js first."
 }
+$NodeVersionRaw = (& node -v 2>$null)
+$NodeMajorRaw = (& node -p "process.versions.node.split('.')[0]" 2>$null)
+$NodeMajor = 0
+if (-not [int]::TryParse([string]$NodeMajorRaw, [ref]$NodeMajor) -or $NodeMajor -lt 22) {
+    throw "Node.js (>= 22) is required (found $NodeVersionRaw). Please upgrade Node.js first."
+}
 
 function Resolve-AgyBinary {
     if ($env:AGY_BIN -and (Test-Path $env:AGY_BIN)) {
@@ -209,7 +215,7 @@ try {
                             }
                         }
                         if ($Lines.Count -gt 0) {
-                            Set-Content -Path $BundlePath -Value ($Lines -join "`n") -Encoding UTF8
+                            [System.IO.File]::WriteAllText($BundlePath, ($Lines -join "`n") + "`n", (New-Object System.Text.UTF8Encoding($false)))
                         }
                     }
                 } catch {
@@ -223,7 +229,22 @@ try {
             $Verified = $false
 
             $GhCmd = Get-Command gh -ErrorAction SilentlyContinue
+            $GhSupportsAttestation = $false
             if ($GhCmd) {
+                $PrevEap = $ErrorActionPreference
+                $ErrorActionPreference = "Continue"
+                try {
+                    & $GhCmd.Source attestation --help *> $null
+                    if ($LASTEXITCODE -eq 0) {
+                        $GhSupportsAttestation = $true
+                    }
+                } catch {
+                    $GhSupportsAttestation = $false
+                } finally {
+                    $ErrorActionPreference = $PrevEap
+                }
+            }
+            if ($GhSupportsAttestation) {
                 $GhArgs = @("attestation", "verify", $ZipPath, "--repo", $Repo, "--signer-workflow", $SignerWorkflow, "--source-ref", $SourceRef, "--predicate-type", $PredicateType)
                 if (Test-Path $BundlePath) {
                     $GhArgs += @("--bundle", $BundlePath)
@@ -236,10 +257,44 @@ try {
                 $FirstBundlePath = Join-Path $TempDir "first-bundle.json"
                 & node -e "
                     const fs = require('node:fs');
+                    const path = require('node:path');
                     const raw = fs.readFileSync(process.argv[1], 'utf8').trim();
-                    const bundle = raw.startsWith('[') ? JSON.parse(raw)[0] : JSON.parse(raw.split(/\r?\n/)[0]);
-                    fs.writeFileSync(process.argv[2], JSON.stringify(bundle));
-                " $BundlePath $FirstBundlePath
+                    const expectedSha = String(process.argv[3] || '').toLowerCase();
+                    const artifactName = String(process.argv[4] || '');
+                    let bundles;
+                    try {
+                        const parsed = JSON.parse(raw);
+                        if (Array.isArray(parsed)) {
+                            bundles = parsed;
+                        } else if (parsed && Array.isArray(parsed.attestations)) {
+                            bundles = parsed.attestations.map((a) => a && a.bundle).filter(Boolean);
+                        } else {
+                            bundles = [parsed];
+                        }
+                    } catch {
+                        bundles = raw.split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l));
+                    }
+                    const matched = bundles.find((b) => {
+                        try {
+                            const env = b && b.dsseEnvelope;
+                            if (!env || env.payloadType !== 'application/vnd.in-toto+json') return false;
+                            const stmt = JSON.parse(Buffer.from(env.payload, 'base64').toString('utf8'));
+                            if (stmt._type !== 'https://in-toto.io/Statement/v1') return false;
+                            if (stmt.predicateType !== 'https://slsa.dev/provenance/v1') return false;
+                            return Array.isArray(stmt.subject) && stmt.subject.some((s) =>
+                                s && s.digest && String(s.digest.sha256 || '').toLowerCase() === expectedSha &&
+                                (!s.name || !artifactName || path.posix.basename(String(s.name).replace(/\\/g, '/')) === artifactName)
+                            );
+                        } catch {
+                            return false;
+                        }
+                    });
+                    if (!matched) {
+                        console.error('No matching SLSA provenance attestation bundle found for ' + artifactName + ' (' + expectedSha + ').');
+                        process.exit(1);
+                    }
+                    fs.writeFileSync(process.argv[2], JSON.stringify(matched));
+                " $BundlePath $FirstBundlePath $ExpectedSha $Manifest.asset.name
                 if ($LASTEXITCODE -ne 0) { throw "Failed to parse attestation bundle for cosign." }
                 & $CosignCmd.Source verify-blob-attestation --bundle $FirstBundlePath --new-bundle-format --type $PredicateType --certificate-oidc-issuer "https://token.actions.githubusercontent.com" --certificate-identity "https://github.com/$SignerWorkflow@$SourceRef" $ZipPath
                 if ($LASTEXITCODE -ne 0) { throw "cosign verify-blob-attestation failed." }
@@ -299,11 +354,12 @@ const { verify } = require('sigstore');
       );
       if (!subjOk) throw new Error('Subject digest mismatch');
       const wf = stmt.predicate && stmt.predicate.buildDefinition && stmt.predicate.buildDefinition.externalParameters && stmt.predicate.buildDefinition.externalParameters.workflow;
-      if (wf) {
-        if (String(wf.repository || '').toLowerCase() !== ('https://github.com/' + repo).toLowerCase()) throw new Error('Workflow repository mismatch');
-        if (wf.path !== workflowPath) throw new Error('Workflow path mismatch');
-        if (wf.ref !== sourceRef) throw new Error('Workflow ref mismatch');
+      if (!wf || typeof wf !== 'object' || Array.isArray(wf)) {
+        throw new Error('Missing workflow metadata in SLSA provenance predicate');
       }
+      if (String(wf.repository || '').toLowerCase() !== ('https://github.com/' + repo).toLowerCase()) throw new Error('Workflow repository mismatch');
+      if (wf.path !== workflowPath) throw new Error('Workflow path mismatch');
+      if (wf.ref !== sourceRef) throw new Error('Workflow ref mismatch');
       process.exit(0);
     } catch (e) {
       errs.push(e && e.message ? e.message : String(e));
@@ -317,7 +373,7 @@ const { verify } = require('sigstore');
 });
 '@
                     $VerifyScriptPath = Join-Path $TempDir "verify-slsa.cjs"
-                    Set-Content -Path $VerifyScriptPath -Value $VerifyScript -Encoding UTF8
+                    [System.IO.File]::WriteAllText($VerifyScriptPath, $VerifyScript, (New-Object System.Text.UTF8Encoding($false)))
                     & node $VerifyScriptPath $BundlePath $ExpectedSha $Repo $SourceRef $Manifest.asset.name $TufCache
                     if ($LASTEXITCODE -ne 0) { throw "Node sigstore SLSA verification failed." }
                 } finally {

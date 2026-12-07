@@ -127,13 +127,7 @@ export function resolveManifestUrl(opts?: {
   if (opts?.manifestUrl?.trim()) {
     return opts.manifestUrl.trim();
   }
-  if (process.env.AGY_CPM_UPDATE_URL?.trim()) {
-    return process.env.AGY_CPM_UPDATE_URL.trim();
-  }
-  const repo =
-    opts?.releaseRepo?.trim() ||
-    process.env.AGY_CPM_RELEASE_REPO?.trim() ||
-    DEFAULT_RELEASE_REPO;
+  const repo = opts?.releaseRepo?.trim() || DEFAULT_RELEASE_REPO;
   return `https://github.com/${repo}/releases/latest/download/latest.json`;
 }
 
@@ -329,11 +323,7 @@ export class SelfUpdater {
   }
 
   private resolveRepoSlug(): string {
-    return (
-      this.releaseRepo?.trim() ||
-      process.env.AGY_CPM_RELEASE_REPO?.trim() ||
-      DEFAULT_RELEASE_REPO
-    );
+    return this.releaseRepo?.trim() || DEFAULT_RELEASE_REPO;
   }
 
   private resolveEffectivePendingVersion(cache: SelfUpdateCache | null): string | undefined {
@@ -576,9 +566,7 @@ export class SelfUpdater {
 
     const expectedRepo = this.resolveRepoSlug();
     const expectedTag = `v${manifest.version}`;
-    const hasCustomManifestUrl = Boolean(
-      this.manifestUrlOverride?.trim() || process.env.AGY_CPM_UPDATE_URL?.trim()
-    );
+    const hasCustomManifestUrl = Boolean(this.manifestUrlOverride?.trim());
     if (!hasCustomManifestUrl) {
       const expectedPrefix =
         `https://github.com/${expectedRepo}/releases/download/${expectedTag}/`.toLowerCase();

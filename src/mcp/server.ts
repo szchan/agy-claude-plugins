@@ -10,6 +10,10 @@ import {
 } from '@modelcontextprotocol/ext-apps/server';
 import { z } from 'zod';
 import { ClaudePluginManager } from '../core/manager.js';
+import {
+  MAX_UPDATE_CHECK_INTERVAL_HOURS,
+  MIN_UPDATE_CHECK_INTERVAL_HOURS,
+} from '../core/types.js';
 import { APP_VERSION } from '../core/version.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -545,7 +549,12 @@ export function createServer(manager = new ClaudePluginManager()): McpServer {
       inputSchema: {
         autoCheckUpdates: z.boolean().optional(),
         autoUpdate: z.boolean().optional(),
-        updateCheckIntervalHours: z.number().int().min(1).max(168).optional(),
+        updateCheckIntervalHours: z
+          .number()
+          .int()
+          .min(MIN_UPDATE_CHECK_INTERVAL_HOURS)
+          .max(MAX_UPDATE_CHECK_INTERVAL_HOURS)
+          .optional(),
       },
       _meta: APP_ONLY_META,
     },

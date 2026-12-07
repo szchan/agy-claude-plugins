@@ -191,31 +191,35 @@ export function validateSlsaStatementPolicy(
     | undefined;
 
   const workflow = predicate?.buildDefinition?.externalParameters?.workflow;
-  if (workflow && typeof workflow === 'object') {
-    const expectedRepoUrl = `https://github.com/${policy.expectedRepo}`.toLowerCase();
-    const actualRepo =
-      typeof workflow.repository === 'string' ? workflow.repository.trim().toLowerCase() : '';
-    if (actualRepo !== expectedRepoUrl) {
-      throw new Error(
-        `SLSA provenance repository mismatch: expected "${expectedRepoUrl}", got "${String(
-          workflow.repository
-        )}".`
-      );
-    }
+  if (!workflow || typeof workflow !== 'object' || Array.isArray(workflow)) {
+    throw new Error(
+      'SLSA provenance predicate is missing buildDefinition.externalParameters.workflow.'
+    );
+  }
 
-    const actualPath = typeof workflow.path === 'string' ? workflow.path.trim() : '';
-    if (actualPath !== policy.expectedWorkflowPath) {
-      throw new Error(
-        `SLSA provenance workflow path mismatch: expected "${policy.expectedWorkflowPath}", got "${actualPath}".`
-      );
-    }
+  const expectedRepoUrl = `https://github.com/${policy.expectedRepo}`.toLowerCase();
+  const actualRepo =
+    typeof workflow.repository === 'string' ? workflow.repository.trim().toLowerCase() : '';
+  if (actualRepo !== expectedRepoUrl) {
+    throw new Error(
+      `SLSA provenance repository mismatch: expected "${expectedRepoUrl}", got "${String(
+        workflow.repository
+      )}".`
+    );
+  }
 
-    const actualRef = typeof workflow.ref === 'string' ? workflow.ref.trim() : '';
-    if (actualRef !== policy.expectedTagRef) {
-      throw new Error(
-        `SLSA provenance source ref mismatch: expected "${policy.expectedTagRef}", got "${actualRef}".`
-      );
-    }
+  const actualPath = typeof workflow.path === 'string' ? workflow.path.trim() : '';
+  if (actualPath !== policy.expectedWorkflowPath) {
+    throw new Error(
+      `SLSA provenance workflow path mismatch: expected "${policy.expectedWorkflowPath}", got "${actualPath}".`
+    );
+  }
+
+  const actualRef = typeof workflow.ref === 'string' ? workflow.ref.trim() : '';
+  if (actualRef !== policy.expectedTagRef) {
+    throw new Error(
+      `SLSA provenance source ref mismatch: expected "${policy.expectedTagRef}", got "${actualRef}".`
+    );
   }
 
   return {

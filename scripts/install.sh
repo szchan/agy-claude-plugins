@@ -73,6 +73,16 @@ if ! command -v node >/dev/null 2>&1; then
   exit 1
 fi
 
+NODE_VERSION_RAW="$(node -v 2>/dev/null || true)"
+NODE_MAJOR="$(node -p "process.versions.node.split('.')[0]" 2>/dev/null || echo 0)"
+case "$NODE_MAJOR" in
+  ''|*[!0-9]*) NODE_MAJOR=0 ;;
+esac
+if [ "$NODE_MAJOR" -lt 22 ]; then
+  echo "Error: Node.js >= 22 is required (found ${NODE_VERSION_RAW:-unknown})." >&2
+  exit 1
+fi
+
 resolve_agy_bin() {
   if [ -n "${AGY_BIN:-}" ] && [ -x "$AGY_BIN" ]; then
     printf '%s\n' "$AGY_BIN"
@@ -255,7 +265,7 @@ else
       elif [ -n "${GH_TOKEN:-}" ]; then
         CURL_AUTH_ARGS=(-H "Authorization: Bearer ${GH_TOKEN}")
       fi
-      if curl -fsSL -H "Accept: application/vnd.github+json" "${CURL_AUTH_ARGS[@]}" "$API_URL" -o "$API_JSON" 2>/dev/null; then
+      if curl -fsSL -H "Accept: application/vnd.github+json" ${CURL_AUTH_ARGS[@]+"${CURL_AUTH_ARGS[@]}"} "$API_URL" -o "$API_JSON" 2>/dev/null; then
         node -e "
           const fs = require('node:fs');
           const data = JSON.parse(fs.readFileSync(process.argv[1], 'utf8'));
@@ -294,10 +304,44 @@ else
       FIRST_BUNDLE="$TMP_DIR/first-bundle.json"
       node -e "
         const fs = require('node:fs');
+        const path = require('node:path');
         const raw = fs.readFileSync(process.argv[1], 'utf8').trim();
-        const bundle = raw.startsWith('[') ? JSON.parse(raw)[0] : JSON.parse(raw.split(/\r?\n/)[0]);
-        fs.writeFileSync(process.argv[2], JSON.stringify(bundle));
-      " "$BUNDLE_PATH" "$FIRST_BUNDLE"
+        const expectedSha = String(process.argv[3] || '').toLowerCase();
+        const artifactName = String(process.argv[4] || '');
+        let bundles;
+        try {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            bundles = parsed;
+          } else if (parsed && Array.isArray(parsed.attestations)) {
+            bundles = parsed.attestations.map((a) => a && a.bundle).filter(Boolean);
+          } else {
+            bundles = [parsed];
+          }
+        } catch {
+          bundles = raw.split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l));
+        }
+        const matched = bundles.find((b) => {
+          try {
+            const env = b && b.dsseEnvelope;
+            if (!env || env.payloadType !== 'application/vnd.in-toto+json') return false;
+            const stmt = JSON.parse(Buffer.from(env.payload, 'base64').toString('utf8'));
+            if (stmt._type !== 'https://in-toto.io/Statement/v1') return false;
+            if (stmt.predicateType !== 'https://slsa.dev/provenance/v1') return false;
+            return Array.isArray(stmt.subject) && stmt.subject.some((s) =>
+              s && s.digest && String(s.digest.sha256 || '').toLowerCase() === expectedSha &&
+              (!s.name || !artifactName || path.posix.basename(String(s.name).replace(/\\\\/g, '/')) === artifactName)
+            );
+          } catch {
+            return false;
+          }
+        });
+        if (!matched) {
+          console.error('No matching SLSA provenance attestation bundle found for ' + artifactName + ' (' + expectedSha + ').');
+          process.exit(1);
+        }
+        fs.writeFileSync(process.argv[2], JSON.stringify(matched));
+      " "$BUNDLE_PATH" "$FIRST_BUNDLE" "$EXPECTED_SHA256" "$ASSET_NAME"
       cosign verify-blob-attestation \
         --bundle "$FIRST_BUNDLE" \
         --new-bundle-format \
@@ -363,11 +407,12 @@ else
               );
               if (!subjOk) throw new Error('Subject digest mismatch');
               const wf = stmt.predicate && stmt.predicate.buildDefinition && stmt.predicate.buildDefinition.externalParameters && stmt.predicate.buildDefinition.externalParameters.workflow;
-              if (wf) {
-                if (String(wf.repository || '').toLowerCase() !== ('https://github.com/' + repo).toLowerCase()) throw new Error('Workflow repository mismatch');
-                if (wf.path !== workflowPath) throw new Error('Workflow path mismatch');
-                if (wf.ref !== sourceRef) throw new Error('Workflow ref mismatch');
+              if (!wf || typeof wf !== 'object' || Array.isArray(wf)) {
+                throw new Error('Missing workflow metadata in SLSA provenance predicate');
               }
+              if (String(wf.repository || '').toLowerCase() !== ('https://github.com/' + repo).toLowerCase()) throw new Error('Workflow repository mismatch');
+              if (wf.path !== workflowPath) throw new Error('Workflow path mismatch');
+              if (wf.ref !== sourceRef) throw new Error('Workflow ref mismatch');
               process.exit(0);
             } catch (e) {
               errs.push(e && e.message ? e.message : String(e));

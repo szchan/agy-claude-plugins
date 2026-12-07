@@ -183,6 +183,15 @@ export interface PluginSettings {
   updateCheckIntervalHours: number;
 }
 
+export const MIN_UPDATE_CHECK_INTERVAL_HOURS = 1;
+export const MAX_UPDATE_CHECK_INTERVAL_HOURS = 168;
+
+export const DEFAULT_SETTINGS: PluginSettings = {
+  autoCheckUpdates: true,
+  autoUpdate: true,
+  updateCheckIntervalHours: 6,
+};
+
 export interface SelfUpdateAsset {
   name: string;
   url: string;

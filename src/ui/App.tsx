@@ -1,16 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useApp, useHostStyles } from '@modelcontextprotocol/ext-apps/react';
-import type {
-  CompatIssue,
-  CompatReport,
-  EnrichedPluginView,
-  InstalledPluginSummary,
-  MarketplaceConfig,
-  PluginSettings,
-  SelfUpdateApplyResult,
-  SelfUpdateStatus,
+import {
+  DEFAULT_SETTINGS,
+  type CompatIssue,
+  type CompatReport,
+  type EnrichedPluginView,
+  type InstalledPluginSummary,
+  type MarketplaceConfig,
+  type PluginSettings,
+  type SelfUpdateApplyResult,
+  type SelfUpdateStatus,
 } from '../core/types';
 import { APP_VERSION } from '../core/version';
+import type { TranslationKey } from './i18n/types';
 import { useI18n } from './i18n/useI18n';
 
 type InstalledSummary = InstalledPluginSummary;
@@ -40,6 +42,17 @@ interface SearchPluginsResponse {
 }
 
 const DIRECT_MARKETPLACE_ID = 'direct';
+
+const UPDATE_CHECK_INTERVAL_OPTIONS: ReadonlyArray<{
+  hours: number;
+  labelKey: TranslationKey;
+}> = [
+  { hours: 1, labelKey: 'settings.interval1h' },
+  { hours: 6, labelKey: 'settings.interval6h' },
+  { hours: 12, labelKey: 'settings.interval12h' },
+  { hours: 24, labelKey: 'settings.interval24h' },
+  { hours: 72, labelKey: 'settings.interval72h' },
+];
 
 interface CliSetupResponse {
   platform?: string;
@@ -162,11 +175,7 @@ export function App() {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   // Settings & Self-Update
-  const [settings, setSettings] = useState<PluginSettings>({
-    autoCheckUpdates: true,
-    autoUpdate: true,
-    updateCheckIntervalHours: 6,
-  });
+  const [settings, setSettings] = useState<PluginSettings>(() => ({ ...DEFAULT_SETTINGS }));
   const [settingsFile, setSettingsFile] = useState('');
   const [selfUpdate, setSelfUpdate] = useState<SelfUpdateStatus | null>(null);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
@@ -2255,19 +2264,9 @@ export function App() {
                     handleUpdateSettings({ updateCheckIntervalHours: Number(e.target.value) })
                   }
                 >
-                  {[1, 6, 12, 24, 72].map((hours) => (
+                  {UPDATE_CHECK_INTERVAL_OPTIONS.map(({ hours, labelKey }) => (
                     <option key={hours} value={hours}>
-                      {t(
-                        hours === 1
-                          ? 'settings.interval1h'
-                          : hours === 6
-                            ? 'settings.interval6h'
-                            : hours === 12
-                              ? 'settings.interval12h'
-                              : hours === 24
-                                ? 'settings.interval24h'
-                                : 'settings.interval72h'
-                      )}
+                      {t(labelKey)}
                     </option>
                   ))}
                 </select>

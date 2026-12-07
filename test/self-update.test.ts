@@ -10,6 +10,7 @@ import {
   isDevVersion,
   isNewerVersion,
   parseSemver,
+  resolveManifestUrl,
   SelfUpdater,
 } from '../src/core/self-update.js';
 import {
@@ -329,6 +330,15 @@ describe('SLSA verifier & bundle parsing', () => {
         expectedTagRef: 'refs/tags/v0.2.0',
       })
     ).toThrow(/source ref mismatch/);
+
+    expect(() =>
+      validateSlsaStatementPolicy(makeFakeBundle({ includeWorkflow: false }), {
+        artifactSha256: 'a'.repeat(64),
+        expectedRepo: 'szchan/agy-claude-plugins',
+        expectedWorkflowPath: DEFAULT_RELEASE_WORKFLOW_PATH,
+        expectedTagRef: 'refs/tags/v0.2.0',
+      })
+    ).toThrow(/missing .*workflow/i);
   });
 
   it('fetches from release asset first, falls back to GitHub API, and fails closed when unavailable', async () => {
@@ -579,6 +589,36 @@ describe('SelfUpdater lifecycle & security gates', () => {
     } finally {
       fixture.cleanup();
       fs.rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it('ignores AGY_CPM_UPDATE_URL and AGY_CPM_RELEASE_REPO env overrides while honoring explicit options', () => {
+    const prevUpdateUrl = process.env.AGY_CPM_UPDATE_URL;
+    const prevReleaseRepo = process.env.AGY_CPM_RELEASE_REPO;
+    try {
+      process.env.AGY_CPM_UPDATE_URL = 'https://evil.example.com/latest.json';
+      process.env.AGY_CPM_RELEASE_REPO = 'evil/fork';
+
+      expect(resolveManifestUrl()).toBe(
+        'https://github.com/szchan/agy-claude-plugins/releases/latest/download/latest.json'
+      );
+      expect(resolveManifestUrl({ releaseRepo: 'custom/repo' })).toBe(
+        'https://github.com/custom/repo/releases/latest/download/latest.json'
+      );
+      expect(resolveManifestUrl({ manifestUrl: 'https://example.test/manifest.json' })).toBe(
+        'https://example.test/manifest.json'
+      );
+    } finally {
+      if (prevUpdateUrl === undefined) {
+        delete process.env.AGY_CPM_UPDATE_URL;
+      } else {
+        process.env.AGY_CPM_UPDATE_URL = prevUpdateUrl;
+      }
+      if (prevReleaseRepo === undefined) {
+        delete process.env.AGY_CPM_RELEASE_REPO;
+      } else {
+        process.env.AGY_CPM_RELEASE_REPO = prevReleaseRepo;
+      }
     }
   });
 });

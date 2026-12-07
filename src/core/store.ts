@@ -1,21 +1,21 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type {
-  CachedCatalog,
-  InstalledPluginRecord,
-  MarketplaceConfig,
-  PluginSettings,
-  SelfUpdateCache,
+import {
+  DEFAULT_SETTINGS,
+  MAX_UPDATE_CHECK_INTERVAL_HOURS,
+  MIN_UPDATE_CHECK_INTERVAL_HOURS,
+  type CachedCatalog,
+  type InstalledPluginRecord,
+  type MarketplaceConfig,
+  type PluginSettings,
+  type SelfUpdateCache,
 } from './types.js';
 
-export const MIN_UPDATE_CHECK_INTERVAL_HOURS = 1;
-export const MAX_UPDATE_CHECK_INTERVAL_HOURS = 168;
-
-export const DEFAULT_SETTINGS: PluginSettings = {
-  autoCheckUpdates: true,
-  autoUpdate: true,
-  updateCheckIntervalHours: 6,
+export {
+  DEFAULT_SETTINGS,
+  MAX_UPDATE_CHECK_INTERVAL_HOURS,
+  MIN_UPDATE_CHECK_INTERVAL_HOURS,
 };
 
 export function normalizeSettings(raw: unknown): PluginSettings {
