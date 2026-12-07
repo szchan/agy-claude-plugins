@@ -2,20 +2,20 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { RUNTIME_ITEMS, verifyBundleDir } from './lib/release-utils.mjs';
 
 const repoRoot = process.cwd();
-const runtimeItems = [
-  'plugin.json',
-  'mcp_config.json',
-  'README.md',
-  'LICENSE',
-  'assets',
-  'skills',
-  'bin',
-  'dist',
-];
+const pkgJson = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
+const pluginJson = JSON.parse(fs.readFileSync(path.join(repoRoot, 'plugin.json'), 'utf8'));
 
-for (const item of runtimeItems) {
+if (pkgJson.version !== pluginJson.version) {
+  console.error(
+    `Version mismatch: package.json="${pkgJson.version}" vs plugin.json="${pluginJson.version}".`
+  );
+  process.exit(1);
+}
+
+for (const item of RUNTIME_ITEMS) {
   if (!fs.existsSync(path.join(repoRoot, item))) {
     console.error(`Missing "${item}". Run "npm run build" first.`);
     process.exit(1);
@@ -75,11 +75,20 @@ const stagedDir = path.join(tmpParent, 'claude-plugins');
 fs.mkdirSync(stagedDir, { recursive: true });
 
 try {
-  for (const item of runtimeItems) {
+  for (const item of RUNTIME_ITEMS) {
     fs.cpSync(path.join(repoRoot, item), path.join(stagedDir, item), { recursive: true });
   }
   if (process.platform !== 'win32') {
     fs.chmodSync(path.join(stagedDir, 'bin', 'agy-cpm'), 0o755);
+  }
+
+  const check = verifyBundleDir(stagedDir, { expectedVersion: pkgJson.version });
+  if (!check.ok) {
+    console.error('Staged bundle failed offline validation:');
+    for (const err of check.errors) {
+      console.error(`  - ${err}`);
+    }
+    process.exit(1);
   }
 
   const agyBin = resolveAgyBin();

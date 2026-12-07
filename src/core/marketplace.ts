@@ -9,6 +9,7 @@ import type {
   MarketplaceConfig,
   MarketplaceSourceType,
 } from './types.js';
+import { APP_VERSION } from './version.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -169,7 +170,7 @@ async function fetchJson(url: string, timeoutMs = 15000): Promise<unknown> {
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const headers: Record<string, string> = {
-      'User-Agent': 'agy-claude-plugins/0.1.0',
+      'User-Agent': `agy-claude-plugins/${APP_VERSION}`,
       Accept: 'application/json',
     };
     if (process.env.GITHUB_TOKEN && url.includes('github')) {

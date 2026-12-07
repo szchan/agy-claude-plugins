@@ -1,11 +1,52 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type {
-  CachedCatalog,
-  InstalledPluginRecord,
-  MarketplaceConfig,
+import {
+  DEFAULT_SETTINGS,
+  MAX_UPDATE_CHECK_INTERVAL_HOURS,
+  MIN_UPDATE_CHECK_INTERVAL_HOURS,
+  type CachedCatalog,
+  type InstalledPluginRecord,
+  type MarketplaceConfig,
+  type PluginSettings,
+  type SelfUpdateCache,
 } from './types.js';
+
+export {
+  DEFAULT_SETTINGS,
+  MAX_UPDATE_CHECK_INTERVAL_HOURS,
+  MIN_UPDATE_CHECK_INTERVAL_HOURS,
+};
+
+export function normalizeSettings(raw: unknown): PluginSettings {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ...DEFAULT_SETTINGS };
+  }
+  const rec = raw as Record<string, unknown>;
+  const autoCheckUpdates =
+    typeof rec.autoCheckUpdates === 'boolean'
+      ? rec.autoCheckUpdates
+      : DEFAULT_SETTINGS.autoCheckUpdates;
+  const autoUpdate =
+    typeof rec.autoUpdate === 'boolean'
+      ? rec.autoUpdate
+      : DEFAULT_SETTINGS.autoUpdate;
+
+  let updateCheckIntervalHours = DEFAULT_SETTINGS.updateCheckIntervalHours;
+  if (typeof rec.updateCheckIntervalHours === 'number' && Number.isFinite(rec.updateCheckIntervalHours)) {
+    const rounded = Math.round(rec.updateCheckIntervalHours);
+    updateCheckIntervalHours = Math.min(
+      MAX_UPDATE_CHECK_INTERVAL_HOURS,
+      Math.max(MIN_UPDATE_CHECK_INTERVAL_HOURS, rounded)
+    );
+  }
+
+  return {
+    autoCheckUpdates,
+    autoUpdate,
+    updateCheckIntervalHours,
+  };
+}
 
 export const DEFAULT_MARKETPLACES: MarketplaceConfig[] = [
   {
@@ -77,13 +118,17 @@ export class StateStore {
   readonly dataDir: string;
   readonly marketplacesFile: string;
   readonly installedFile: string;
+  readonly settingsFile: string;
   readonly cacheDir: string;
+  readonly selfUpdateCacheFile: string;
 
   constructor(dataDir?: string) {
     this.dataDir = resolveDataDir(dataDir);
     this.marketplacesFile = path.join(this.dataDir, 'marketplaces.json');
     this.installedFile = path.join(this.dataDir, 'installed.json');
+    this.settingsFile = path.join(this.dataDir, 'settings.json');
     this.cacheDir = path.join(this.dataDir, 'cache');
+    this.selfUpdateCacheFile = path.join(this.cacheDir, 'self-update.json');
   }
 
   listMarketplaces(): MarketplaceConfig[] {
@@ -183,5 +228,50 @@ export class StateStore {
     const list = this.listInstalledRecords();
     const next = list.filter((r) => r.installedName !== installedName);
     writeJsonAtomic(this.installedFile, next);
+  }
+
+  getSettings(): PluginSettings {
+    const stored = readJsonSafe<unknown>(this.settingsFile);
+    if (!stored || typeof stored !== 'object' || Array.isArray(stored)) {
+      const defaults = { ...DEFAULT_SETTINGS };
+      try {
+        writeJsonAtomic(this.settingsFile, defaults);
+      } catch {
+        // Return in-memory defaults if storage path is read-only
+      }
+      return defaults;
+    }
+    return normalizeSettings(stored);
+  }
+
+  updateSettings(patch: Partial<PluginSettings>): PluginSettings {
+    const current = this.getSettings();
+    const merged: Record<string, unknown> = { ...current };
+    if (patch.autoCheckUpdates !== undefined) {
+      merged.autoCheckUpdates = patch.autoCheckUpdates;
+    }
+    if (patch.autoUpdate !== undefined) {
+      merged.autoUpdate = patch.autoUpdate;
+    }
+    if (patch.updateCheckIntervalHours !== undefined) {
+      merged.updateCheckIntervalHours = patch.updateCheckIntervalHours;
+    }
+    const next = normalizeSettings(merged);
+    writeJsonAtomic(this.settingsFile, next);
+    return next;
+  }
+
+  resetSettings(): PluginSettings {
+    const defaults = { ...DEFAULT_SETTINGS };
+    writeJsonAtomic(this.settingsFile, defaults);
+    return defaults;
+  }
+
+  readSelfUpdateCache(): SelfUpdateCache | null {
+    return readJsonSafe<SelfUpdateCache>(this.selfUpdateCacheFile);
+  }
+
+  writeSelfUpdateCache(cache: SelfUpdateCache): void {
+    writeJsonAtomic(this.selfUpdateCacheFile, cache);
   }
 }

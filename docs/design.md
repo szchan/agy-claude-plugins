@@ -56,7 +56,9 @@ flowchart TB
 | Module | Responsibility |
 | :--- | :--- |
 | `src/core/types.ts` | Shared TypeScript interfaces for marketplaces, catalog entries, sources, compatibility reports, and installed records. |
-| `src/core/store.ts` | Lazy directory initialization, default marketplace seeding, 15-minute catalog cache read/write, and cross-platform atomic JSON persistence. |
+| `src/core/store.ts` | Lazy directory initialization, default marketplace seeding, 15-minute catalog cache read/write, persistent `settings.json` configuration, `cache/self-update.json` state, and cross-platform atomic JSON persistence. |
+| `src/core/self-update.ts` | Self-update engine (`SelfUpdater`): interval-gated release check against `latest.json`, download + SHA-256 check, fail-closed SLSA attestation gate, temp extraction to `claude-plugins/`, `AgyBridge.installPlugin()` installation, and pending-restart tracking. |
+| `src/core/slsa-verifier.ts` | Cryptographic Sigstore / SLSA Build Provenance v1 verifier pinning GitHub Actions OIDC issuer, repository, `.github/workflows/release.yml`, and `refs/tags/v<version>` before any archive extraction. |
 | `src/core/marketplace.ts` | Input parsing (`parseMarketplaceInput`, `isLocalPathInput`), catalog validation, raw HTTP fetch with Git sparse-clone fallback. |
 | `src/core/plugin-source.ts` | Direct standalone plugin source parsing (`parseDirectPluginInput`, `parsePluginTargetInput`, `formatPluginSourceLabel`) across GitHub shorthand/URLs, Git/SSH URLs, local paths, and `<plugin>@<marketplace>` targets. |
 | `src/core/fetcher.ts` | Sparse Git checkout (`--depth 1 --filter=blob:none --sparse`), pinned SHA checkout, and local directory copying across both marketplace entries (`fetchPluginSource`) and direct plugin specs (`fetchDirectPluginSource`). |
@@ -85,6 +87,15 @@ flowchart TB
   -> (if install) abort on severity:"error" -> agy.installPlugin(stagedDir) -> upsert installed.json -> cleanup
 ```
 Staging into a directory literally named `<targetName>` ensures `agy plugin install <stagedDir>` registers the plugin under the exact resolved/prefixed directory name.
+
+### Self-Update Flow
+1. On MCP server startup (`main()`) or Desktop UI connect (if `settings.autoCheckUpdates` is enabled and `cache/self-update.json` exceeds `updateCheckIntervalHours`), `SelfUpdater` fetches `latest.json` from GitHub Releases. Manual checks bypass the TTL.
+2. When applying an update (automatically if `settings.autoUpdate` is enabled and not on `0.0.0-dev`, or manually via UI / `agy-cpm self-update`), `SelfUpdater` verifies:
+   - Release asset URL origin matches the expected GitHub release prefix (when no custom override is set).
+   - `minNodeVersion` is satisfied.
+   - Downloaded `.zip` SHA-256 matches `manifest.asset.sha256`.
+   - **Fail-closed SLSA Build Provenance attestation** (`verifySlsaAttestation`) passes Sigstore verification against `.sigstore.json` release asset (or GitHub Attestations API fallback) with pinned OIDC issuer, repository, `.github/workflows/release.yml`, and `refs/tags/v<version>`.
+3. Only after verification passes is the `.zip` extracted into `<tmp>/claude-plugins`, checked for required runtime files, and installed via `agy.installPlugin()`, recording `installedPendingVersion` until Antigravity reloads.
 
 ---
 
@@ -122,13 +133,15 @@ Staging into a directory literally named `<targetName>` ensures `agy plugin inst
 
 ## 6. Build, Packaging & CI/CD Pipeline
 
+- **Single-source `APP_VERSION`**: `package.json` (kept in sync with `plugin.json`) is injected at build/test time via Vite (`vite.config.ts`), esbuild (`scripts/build-node.mjs`), and Vitest (`vitest.config.ts`) into `src/core/version.ts` (`APP_VERSION`), ensuring UI, MCP server, HTTP `User-Agent`, and `agy-cpm --version` / `doctor` always report the exact same version without Node `fs` imports in browser code.
 - **UI build**: `vite build` → `dist/ui/index.html` (single self-contained HTML document).
-- **Node build**: `scripts/build-node.mjs` uses `esbuild` (`platform: 'node'`, `target: 'node20'`, `format: 'esm'`) with a `createRequire` banner for CJS interop, emitting `dist/mcp-server.mjs` and `dist/agy-cpm.mjs`.
-- **Committed `dist/`**: Keeping `dist/` in Git enables zero-build installation via `scripts/install.sh`, `scripts/install.ps1`, and `git clone` + `npm run install:agy`.
-- **Validation & Release Packaging**: `scripts/validate-plugin.mjs` and `scripts/package-release.mjs` stage only runtime assets (`plugin.json`, `mcp_config.json`, `README.md`, `LICENSE`, `assets/`, `skills/`, `bin/`, `dist/`)—excluding dev-only root `AGENTS.md` and `docs/`—and run `agy plugin validate --strict` or archive into `release/claude-plugins-v<version>.zip` using `/usr/bin/zip` on POSIX and `Compress-Archive` on Windows.
-- **GitHub Actions**:
-  - `.github/workflows/ci.yml`: Runs `typecheck`, `build`, `test`, and `package:zip` on `ubuntu-latest`, `macos-latest`, and `windows-latest` across Node 20 and 22.
-  - `.github/workflows/release.yml`: Runs on `v*` tags and publishes `release/claude-plugins-*.zip` to GitHub Releases.
+- **Node build**: `scripts/build-node.mjs` uses `esbuild` (`platform: 'node'`, `target: 'node22'`, `format: 'esm'`) with a `createRequire` banner for CJS interop, emitting `dist/mcp-server.mjs` and `dist/agy-cpm.mjs`.
+- **Gitignored `dist/` & CI-built releases**: `dist/` and `release/` are gitignored. End-user distributions (`claude-plugins-v<version>.zip`, `claude-plugins-v<version>.sigstore.json`, `SHA256SUMS.txt`, `latest.json`) are built cleanly in GitHub Actions so official artifacts carry verifiable SLSA build provenance without polluting git history.
+- **Validation & Release Packaging**: `scripts/lib/release-utils.mjs` powers `scripts/validate-plugin.mjs`, `scripts/package-release.mjs`, and `scripts/verify-release.mjs`. They stage only runtime assets (`plugin.json`, `mcp_config.json`, `README.md`, `LICENSE`, `assets/`, `skills/`, `bin/`, `dist/`)—excluding dev-only root `AGENTS.md`, `CHANGELOG.md`, and `docs/`—verify allowlisted manifest keys, line endings, and permissions, package `release/claude-plugins-v<version>.zip` + `SHA256SUMS.txt` + `latest.json` (extracting release notes from `CHANGELOG.md`), and verify the extracted archive contents.
+- **GitHub Actions & Branch Protection**:
+  - `.github/workflows/ci.yml`: Runs `typecheck`, `build`, `test`, `package:zip`, `verify:release`, and installer syntax checks (`bash -n` on POSIX, PowerShell AST parse on Windows) on `ubuntu-latest`, `macos-latest`, and `windows-latest` across Node 22, 24, and 26 for `main` and `develop`.
+  - `.github/workflows/protect-main.yml` + `.github/rulesets/protect-main.json`: Enforces `develop` / `release/*` / `hotfix/*` → PR → `main` workflow and blocks direct pushes to `main`.
+  - `.github/workflows/release.yml`: Runs on `v*` tags, validates semver & prerelease status, packages and verifies `claude-plugins-v<version>.zip`, `SHA256SUMS.txt`, and `latest.json`, attaches SLSA Build Provenance via `actions/attest-build-provenance@v4`, stages `claude-plugins-v<version>.sigstore.json`, and publishes the GitHub Release.
 
 ---
 

@@ -176,3 +176,92 @@ export interface EnrichedPluginView {
   managedByCpm: boolean;
   hasCollision: boolean;
 }
+
+export interface PluginSettings {
+  autoCheckUpdates: boolean;
+  autoUpdate: boolean;
+  updateCheckIntervalHours: number;
+}
+
+export const MIN_UPDATE_CHECK_INTERVAL_HOURS = 1;
+export const MAX_UPDATE_CHECK_INTERVAL_HOURS = 168;
+
+export const DEFAULT_SETTINGS: PluginSettings = {
+  autoCheckUpdates: true,
+  autoUpdate: true,
+  updateCheckIntervalHours: 6,
+};
+
+export interface SelfUpdateAsset {
+  name: string;
+  url: string;
+  sha256: string;
+  size: number;
+}
+
+export interface SelfUpdateAttestationRef {
+  name: string;
+  url: string;
+}
+
+export interface SelfUpdateManifest {
+  schemaVersion: 1;
+  name: string;
+  version: string;
+  tag: string;
+  publishedAt: string;
+  minNodeVersion: string;
+  releaseUrl: string;
+  notes: string;
+  asset: SelfUpdateAsset;
+  attestation?: SelfUpdateAttestationRef;
+}
+
+export interface SlsaVerificationResult {
+  verified: true;
+  source: 'release-asset' | 'github-api';
+  predicateType: string;
+  issuer: string;
+  signerWorkflow: string;
+  sourceRef: string;
+  subjectDigest: string;
+}
+
+export interface SelfUpdateCache {
+  checkedAt: string;
+  manifest?: SelfUpdateManifest;
+  installedPendingVersion?: string;
+  installedAt?: string;
+  lastError?: string;
+}
+
+export type SelfUpdateState =
+  | 'idle'
+  | 'up_to_date'
+  | 'update_available'
+  | 'updated_pending_restart'
+  | 'error';
+
+export interface SelfUpdateStatus {
+  state: SelfUpdateState;
+  currentVersion: string;
+  latestVersion?: string;
+  installedPendingVersion?: string;
+  updateAvailable: boolean;
+  restartRequired: boolean;
+  checkedAt?: string;
+  fromCache: boolean;
+  manifest?: SelfUpdateManifest;
+  error?: string;
+  autoUpdated?: boolean;
+}
+
+export interface SelfUpdateApplyResult {
+  updated: boolean;
+  previousVersion: string;
+  newVersion: string;
+  restartRequired: boolean;
+  cliOutput: string;
+  status: SelfUpdateStatus;
+  attestation?: SlsaVerificationResult;
+}

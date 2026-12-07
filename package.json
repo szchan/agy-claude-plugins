@@ -10,7 +10,7 @@
   },
   "type": "module",
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.0.0"
   },
   "files": [
     "plugin.json",
@@ -34,13 +34,16 @@
     "test:watch": "vitest",
     "validate": "node scripts/validate-plugin.mjs",
     "install:agy": "node scripts/install-local.mjs",
-    "package:zip": "node scripts/package-release.mjs"
+    "package:zip": "node scripts/package-release.mjs",
+    "verify:release": "node scripts/verify-release.mjs",
+    "release:prepare": "node scripts/release-prepare.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/ext-apps": "^1.0.0",
     "@modelcontextprotocol/sdk": "^1.12.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
+    "sigstore": "^5.0.1",
     "zod": "^3.24.0"
   },
   "devDependencies": {

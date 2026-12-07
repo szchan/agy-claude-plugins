@@ -10,7 +10,9 @@ Antigravity plugin (`claude-plugins`) with a shared TypeScript core (`src/core/`
 
 ## Repository Invariants
 
-- **Ship prebuilt `dist/`**: After any edit in `src/`, rebuild and commit `dist/ui/index.html`, `dist/mcp-server.mjs`, and `dist/agy-cpm.mjs` so GitHub installs stay zero-build across macOS, Windows, and Linux. Keep `release/` gitignored.
+- **Do not commit `dist/` or `release/`**: Both `dist/` and `release/` are gitignored. Local developers run `npm run build` before `npm run validate` / `npm run install:agy`; end users install CI-built GitHub Release `.zip` archives.
+- **Single-source `APP_VERSION`**: Define the plugin version in `package.json` (synced with `plugin.json`) and consume it via `APP_VERSION` in `src/core/version.ts` (injected at build/test time by Vite, esbuild, and Vitest). Never hardcode version strings in `src/`.
+- **Branch & release workflow**: Develop on `develop` and merge into `main` via PR (guarded by `.github/workflows/protect-main.yml` and `.github/rulesets/protect-main.json`). Official release artifacts (`.zip`, `SHA256SUMS.txt`, `latest.json`) are built and SLSA-attested exclusively in GitHub Actions on `v*` tags.
 - **Strict `plugin.json` schema**: Keep `plugin.json` restricted to Antigravity's allowlisted top-level fields (`name`, `displayName`, `version`, `description`, `logo`, `suggestedPrompts`, `author`, `homepage`, `repository`, `disabled`). Unknown fields fail `agy plugin validate --strict`.
 - **Short MCP server key**: Keep the server key in `mcp_config.json` as `"cpm"` so namespaced tool IDs (`mcp_claude-plugins_cpm_<tool>`) stay comfortably under Antigravity's 64-character limit.
 - **Lifecycle mutations via `AgyBridge`**: Install, uninstall, enable, and disable plugins through `AgyBridge` (`agy plugin ...`), keeping `~/.gemini/config/config.json` managed exclusively by Antigravity.
@@ -33,4 +35,5 @@ Run every check after code changes and confirm all pass before finishing:
 5. When changing installers, packaging, or manifest files, also verify:
    - `bash -n scripts/install.sh`
    - `node scripts/package-release.mjs`
+   - `node scripts/verify-release.mjs`
    - `agy plugin validate --strict release/claude-plugins-v<version>.zip`

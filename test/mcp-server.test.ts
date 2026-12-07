@@ -232,4 +232,99 @@ describe('MCP Server registration', () => {
       fs.rmSync(directPlugin, { recursive: true, force: true });
     }
   });
+
+  it('exposes settings and self-update app-only tools and hydrates settings in open_claude_plugins / ui_get_state', async () => {
+    const tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-cpm-mcp-settings-'));
+    try {
+      const bridge = new MockBridge();
+      const manager = new ClaudePluginManager({
+        dataDir: tmpDataDir,
+        agyBridge: bridge,
+        selfUpdater: {
+          currentVersion: '0.1.0',
+          fetchImpl: async () =>
+            new Response(
+              JSON.stringify({
+                schemaVersion: 1,
+                name: 'claude-plugins',
+                version: '0.2.0',
+                tag: 'v0.2.0',
+                publishedAt: '2026-12-08T00:00:00.000Z',
+                minNodeVersion: '22.0.0',
+                releaseUrl: 'https://github.com/szchan/agy-claude-plugins/releases/tag/v0.2.0',
+                notes: 'New release',
+                asset: {
+                  name: 'claude-plugins-v0.2.0.zip',
+                  url: 'https://github.com/szchan/agy-claude-plugins/releases/download/v0.2.0/claude-plugins-v0.2.0.zip',
+                  sha256: 'a'.repeat(64),
+                  size: 1024,
+                },
+              }),
+              { status: 200 }
+            ),
+        },
+      });
+      const server = createServer(manager);
+      const client = new Client({ name: 'test-client', version: '1.0.0' });
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+      await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+
+      const tools = await client.listTools();
+      for (const name of [
+        'ui_get_settings',
+        'ui_update_settings',
+        'ui_check_self_update',
+        'ui_apply_self_update',
+      ]) {
+        const t = tools.tools.find((item) => item.name === name);
+        expect(t).toBeDefined();
+        expect(t?._meta).toMatchObject({ ui: { visibility: ['app'] } });
+      }
+
+      const openRes = await client.callTool({ name: 'open_claude_plugins', arguments: {} });
+      const openData = openRes.structuredContent as {
+        settings: { autoCheckUpdates: boolean; autoUpdate: boolean; updateCheckIntervalHours: number };
+        settingsFile: string;
+        selfUpdate: { state: string };
+      };
+      expect(openData.settings).toEqual({
+        autoCheckUpdates: true,
+        autoUpdate: true,
+        updateCheckIntervalHours: 6,
+      });
+      expect(openData.settingsFile).toContain('settings.json');
+      expect(openData.selfUpdate.state).toBe('idle');
+
+      const updateRes = await client.callTool({
+        name: 'ui_update_settings',
+        arguments: { autoUpdate: false, updateCheckIntervalHours: 24 },
+      });
+      expect(updateRes.isError).toBeFalsy();
+      const updated = updateRes.structuredContent as {
+        settings: { autoCheckUpdates: boolean; autoUpdate: boolean; updateCheckIntervalHours: number };
+      };
+      expect(updated.settings).toEqual({
+        autoCheckUpdates: true,
+        autoUpdate: false,
+        updateCheckIntervalHours: 24,
+      });
+
+      const checkRes = await client.callTool({
+        name: 'ui_check_self_update',
+        arguments: { force: true },
+      });
+      expect(checkRes.isError).toBeFalsy();
+      const checked = checkRes.structuredContent as {
+        status: { state: string; latestVersion: string; updateAvailable: boolean };
+      };
+      expect(checked.status.state).toBe('update_available');
+      expect(checked.status.latestVersion).toBe('0.2.0');
+      expect(checked.status.updateAvailable).toBe(true);
+
+      await client.close();
+      await server.close();
+    } finally {
+      fs.rmSync(tmpDataDir, { recursive: true, force: true });
+    }
+  });
 });

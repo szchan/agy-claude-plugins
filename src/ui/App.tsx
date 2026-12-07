@@ -1,12 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useApp, useHostStyles } from '@modelcontextprotocol/ext-apps/react';
-import type {
-  CompatIssue,
-  CompatReport,
-  EnrichedPluginView,
-  InstalledPluginSummary,
-  MarketplaceConfig,
+import {
+  DEFAULT_SETTINGS,
+  type CompatIssue,
+  type CompatReport,
+  type EnrichedPluginView,
+  type InstalledPluginSummary,
+  type MarketplaceConfig,
+  type PluginSettings,
+  type SelfUpdateApplyResult,
+  type SelfUpdateStatus,
 } from '../core/types';
+import { APP_VERSION } from '../core/version';
+import type { TranslationKey } from './i18n/types';
 import { useI18n } from './i18n/useI18n';
 
 type InstalledSummary = InstalledPluginSummary;
@@ -36,6 +42,17 @@ interface SearchPluginsResponse {
 }
 
 const DIRECT_MARKETPLACE_ID = 'direct';
+
+const UPDATE_CHECK_INTERVAL_OPTIONS: ReadonlyArray<{
+  hours: number;
+  labelKey: TranslationKey;
+}> = [
+  { hours: 1, labelKey: 'settings.interval1h' },
+  { hours: 6, labelKey: 'settings.interval6h' },
+  { hours: 12, labelKey: 'settings.interval12h' },
+  { hours: 24, labelKey: 'settings.interval24h' },
+  { hours: 72, labelKey: 'settings.interval72h' },
+];
 
 interface CliSetupResponse {
   platform?: string;
@@ -157,9 +174,20 @@ export function App() {
   const [cliOsTab, setCliOsTab] = useState<CliOsTab>('maclinux');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
+  // Settings & Self-Update
+  const [settings, setSettings] = useState<PluginSettings>(() => ({ ...DEFAULT_SETTINGS }));
+  const [settingsFile, setSettingsFile] = useState('');
+  const [selfUpdate, setSelfUpdate] = useState<SelfUpdateStatus | null>(null);
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [applyingUpdate, setApplyingUpdate] = useState(false);
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
+
   const [toast, setToast] = useState<{ text: string; isError?: boolean } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const hydratedRef = useRef(false);
+  const autoUpdateRanRef = useRef(false);
 
   const showToast = useCallback((text: string, isError = false) => {
     setToast({ text, isError });
@@ -168,7 +196,7 @@ export function App() {
   }, []);
 
   const { app, isConnected, error: connectError } = useApp({
-    appInfo: { name: 'Claude Plugins', version: '0.1.0' },
+    appInfo: { name: 'Claude Plugins', version: APP_VERSION },
     capabilities: {},
     onAppCreated: (createdApp) => {
       createdApp.ontoolresult = (result) => {
@@ -177,11 +205,17 @@ export function App() {
             marketplaces?: MarketplaceConfig[];
             installed?: InstalledSummary[];
             initialMarketplaceId?: string;
+            settings?: PluginSettings;
+            settingsFile?: string;
+            selfUpdate?: SelfUpdateStatus;
           }>(result);
           if (data.marketplaces) {
             hydratedRef.current = true;
             setMarketplaces(data.marketplaces);
             if (data.installed) setInstalled(data.installed);
+            if (data.settings) setSettings(data.settings);
+            if (data.settingsFile) setSettingsFile(data.settingsFile);
+            if (data.selfUpdate) setSelfUpdate(data.selfUpdate);
             if (data.initialMarketplaceId) {
               setActiveTab(data.initialMarketplaceId);
             }
@@ -266,9 +300,15 @@ export function App() {
     const data = await callTool<{
       marketplaces: MarketplaceConfig[];
       installed: InstalledSummary[];
+      settings?: PluginSettings;
+      settingsFile?: string;
+      selfUpdate?: SelfUpdateStatus;
     }>('ui_get_state');
     setMarketplaces(data.marketplaces);
     setInstalled(data.installed);
+    if (data.settings) setSettings(data.settings);
+    if (data.settingsFile) setSettingsFile(data.settingsFile);
+    if (data.selfUpdate) setSelfUpdate(data.selfUpdate);
     if (data.marketplaces.length > 0) {
       setActiveTab((prev) =>
         prev === INSTALLED_TAB || data.marketplaces.some((m) => m.id === prev)
@@ -305,6 +345,30 @@ export function App() {
       loadState().catch((err) => showToast(String(err), true));
     }
   }, [isConnected, app, loadState, showToast]);
+
+  // Run interval-gated auto-check / auto-update cycle once on UI open
+  useEffect(() => {
+    if (!isConnected || !app || autoUpdateRanRef.current) return;
+    autoUpdateRanRef.current = true;
+    callTool<{ status: SelfUpdateStatus; settings: PluginSettings }>('ui_check_self_update', {
+      autoApply: true,
+    })
+      .then((res) => {
+        setSelfUpdate(res.status);
+        if (res.settings) setSettings(res.settings);
+        if (res.status.autoUpdated) {
+          setUpdateBannerDismissed(false);
+          showToast(
+            t('toast.selfUpdated', {
+              version: res.status.installedPendingVersion || res.status.latestVersion || '',
+            })
+          );
+        }
+      })
+      .catch(() => {
+        // Background check errors stay silent on open; visible when user checks manually
+      });
+  }, [isConnected, app, callTool, showToast, t]);
 
   // Reset pagination when tab, search, or category changes
   useEffect(() => {
@@ -758,6 +822,123 @@ export function App() {
     app.openLink({ url }).catch(() => {});
   };
 
+  const handleOpenSettings = async () => {
+    setShowSettingsModal(true);
+    try {
+      const data = await callTool<{
+        settings: PluginSettings;
+        settingsFile: string;
+        selfUpdate: SelfUpdateStatus;
+      }>('ui_get_settings');
+      setSettings(data.settings);
+      setSettingsFile(data.settingsFile);
+      setSelfUpdate(data.selfUpdate);
+    } catch {
+      // Keep cached UI state if refresh fails
+    }
+  };
+
+  const handleUpdateSettings = async (patch: Partial<PluginSettings>) => {
+    setSavingSettings(true);
+    try {
+      const data = await callTool<{
+        settings: PluginSettings;
+        settingsFile: string;
+        selfUpdate: SelfUpdateStatus;
+      }>('ui_update_settings', patch as Record<string, unknown>);
+      setSettings(data.settings);
+      setSettingsFile(data.settingsFile);
+      setSelfUpdate(data.selfUpdate);
+      showToast(t('toast.settingsSaved'));
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  const handleManualCheckUpdate = async () => {
+    setCheckingUpdate(true);
+    try {
+      const data = await callTool<{ status: SelfUpdateStatus; settings: PluginSettings }>(
+        'ui_check_self_update',
+        { force: true }
+      );
+      setSelfUpdate(data.status);
+      if (data.settings) setSettings(data.settings);
+      if (data.status.state === 'error') {
+        showToast(data.status.error || t('error.operationFailed'), true);
+      } else if (data.status.updateAvailable && data.status.latestVersion) {
+        setUpdateBannerDismissed(false);
+        showToast(t('toast.selfUpdateFound', { version: data.status.latestVersion }));
+      } else if (data.status.restartRequired && data.status.installedPendingVersion) {
+        setUpdateBannerDismissed(false);
+        showToast(t('toast.selfUpdated', { version: data.status.installedPendingVersion }));
+      } else {
+        showToast(t('toast.selfUpdateUpToDate', { version: data.status.currentVersion }));
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const handleApplySelfUpdate = async () => {
+    setApplyingUpdate(true);
+    try {
+      const data = await callTool<{
+        result: SelfUpdateApplyResult;
+        status: SelfUpdateStatus;
+        settings: PluginSettings;
+      }>('ui_apply_self_update', {});
+      setSelfUpdate(data.status);
+      if (data.settings) setSettings(data.settings);
+      setUpdateBannerDismissed(false);
+      if (data.result.updated) {
+        showToast(t('toast.selfUpdated', { version: data.result.newVersion }));
+      } else {
+        showToast(t('toast.selfUpdateUpToDate', { version: data.result.newVersion }));
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setApplyingUpdate(false);
+    }
+  };
+
+  const selfUpdateBadgeClass = (state?: SelfUpdateStatus['state']): string => {
+    switch (state) {
+      case 'up_to_date':
+      case 'updated_pending_restart':
+        return 'badge badge-success';
+      case 'update_available':
+        return 'badge badge-info';
+      case 'error':
+        return 'badge badge-danger';
+      default:
+        return 'badge badge-neutral';
+    }
+  };
+
+  const selfUpdateBadgeLabel = (status: SelfUpdateStatus | null): string => {
+    if (!status) return t('settings.status.idle');
+    switch (status.state) {
+      case 'up_to_date':
+        return t('settings.status.up_to_date');
+      case 'update_available':
+        return t('settings.status.update_available', { version: status.latestVersion || '' });
+      case 'updated_pending_restart':
+        return t('settings.status.updated_pending_restart', {
+          version: status.installedPendingVersion || status.latestVersion || '',
+        });
+      case 'error':
+        return t('settings.status.error');
+      default:
+        return t('settings.status.idle');
+    }
+  };
+
   const renderCompatReport = (
     data: InspectResponse,
     nameValue: string,
@@ -892,8 +1073,81 @@ export function App() {
           <button className="btn btn-primary" onClick={() => handleOpenAddPluginModal('marketplace')}>
             {t('action.addPlugin')}
           </button>
+          <button
+            className="btn settings-btn"
+            onClick={handleOpenSettings}
+            title={t('action.settings')}
+          >
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
+            <span>{t('action.settings')}</span>
+            {(selfUpdate?.restartRequired || selfUpdate?.updateAvailable) && (
+              <span
+                className={`settings-dot ${
+                  selfUpdate.restartRequired ? 'settings-dot-restart' : 'settings-dot-update'
+                }`}
+              />
+            )}
+          </button>
         </div>
       </header>
+
+      {/* Lightweight Self-Update Banner */}
+      {!updateBannerDismissed &&
+        selfUpdate &&
+        (selfUpdate.restartRequired || selfUpdate.updateAvailable) && (
+          <div
+            className={`update-banner ${
+              selfUpdate.restartRequired ? 'update-banner-success' : 'update-banner-info'
+            }`}
+            role="status"
+          >
+            <span className="update-banner-text">
+              {selfUpdate.restartRequired
+                ? t('updateBanner.pendingRestart', {
+                    version: selfUpdate.installedPendingVersion || selfUpdate.latestVersion || '',
+                  })
+                : t('updateBanner.available', {
+                    latest: selfUpdate.latestVersion || '',
+                    current: selfUpdate.currentVersion,
+                  })}
+            </span>
+            <div className="update-banner-actions">
+              {selfUpdate.updateAvailable && !selfUpdate.restartRequired && (
+                <button
+                  className="btn btn-primary btn-sm"
+                  onClick={handleApplySelfUpdate}
+                  disabled={applyingUpdate}
+                >
+                  {applyingUpdate ? t('action.updating') : t('action.updateNow')}
+                </button>
+              )}
+              <button className="btn btn-sm" onClick={handleOpenSettings}>
+                {selfUpdate.restartRequired ? t('action.settings') : t('action.details')}
+              </button>
+              <button
+                className="btn btn-ghost btn-sm"
+                onClick={() => setUpdateBannerDismissed(true)}
+                title={t('action.dismiss')}
+                aria-label={t('action.dismiss')}
+              >
+                ×
+              </button>
+            </div>
+          </div>
+        )}
 
       {/* Marketplace Switcher Tabs */}
       <nav className="tabs-bar" aria-label={t('tabs.ariaLabel')}>
@@ -1858,6 +2112,186 @@ export function App() {
             )}
             <div className="modal-footer">
               <button className="btn btn-primary" onClick={() => setShowCliModal(false)}>
+                {t('action.done')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Settings Modal */}
+      {showSettingsModal && (
+        <div className="modal-backdrop" onClick={() => setShowSettingsModal(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h2>{t('settings.title')}</h2>
+            <p className="modal-sub">{t('settings.subtitle')}</p>
+
+            {/* Version & Self-Update */}
+            <div className="settings-section">
+              <h3 className="settings-section-title">{t('settings.updatesHeading')}</h3>
+              <div className="settings-card">
+                <div className="settings-card-header">
+                  <div className="settings-version-row">
+                    <span>{t('settings.currentVersionLabel', { version: APP_VERSION })}</span>
+                    <span className={selfUpdateBadgeClass(selfUpdate?.state)}>
+                      {selfUpdateBadgeLabel(selfUpdate)}
+                    </span>
+                  </div>
+                </div>
+                <p className="settings-meta">
+                  {t('settings.lastChecked', {
+                    time: selfUpdate?.checkedAt
+                      ? new Date(selfUpdate.checkedAt).toLocaleString(locale)
+                      : t('settings.neverChecked'),
+                  })}
+                </p>
+                <p className="settings-security-note">{t('settings.slsaVerifiedNote')}</p>
+
+                {selfUpdate?.restartRequired && (
+                  <div className="issue-item issue-info" style={{ marginTop: 10 }}>
+                    {t('settings.restartNotice', {
+                      version: selfUpdate.installedPendingVersion || selfUpdate.latestVersion || '',
+                    })}
+                  </div>
+                )}
+
+                {selfUpdate?.state === 'error' && selfUpdate.error && (
+                  <div className="issue-item issue-error" style={{ marginTop: 10 }}>
+                    {selfUpdate.error}
+                  </div>
+                )}
+
+                {selfUpdate?.updateAvailable && selfUpdate.manifest && (
+                  <>
+                    {selfUpdate.manifest.notes && (
+                      <div className="release-notes-box">{selfUpdate.manifest.notes}</div>
+                    )}
+                    {selfUpdate.manifest.releaseUrl && (
+                      <div style={{ marginTop: 6 }}>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => handleOpenLink(selfUpdate.manifest?.releaseUrl)}
+                        >
+                          {t('settings.viewReleaseNotes')}
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )}
+
+                <div className="settings-actions-row">
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={handleManualCheckUpdate}
+                    disabled={checkingUpdate || applyingUpdate}
+                  >
+                    {checkingUpdate ? t('action.checkingUpdates') : t('action.checkForUpdates')}
+                  </button>
+                  {selfUpdate?.updateAvailable && selfUpdate.latestVersion && (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={handleApplySelfUpdate}
+                      disabled={applyingUpdate || checkingUpdate}
+                    >
+                      {applyingUpdate
+                        ? t('action.updating')
+                        : t('settings.updateToVersion', { version: selfUpdate.latestVersion })}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Automatic Update Preferences */}
+            <div className="settings-section">
+              <h3 className="settings-section-title">{t('settings.preferencesHeading')}</h3>
+
+              <div className="settings-row">
+                <div className="settings-row-text">
+                  <div className="settings-row-title">{t('settings.autoCheckTitle')}</div>
+                  <div className="settings-row-desc">{t('settings.autoCheckDesc')}</div>
+                </div>
+                <label className="toggle">
+                  <input
+                    type="checkbox"
+                    checked={settings.autoCheckUpdates}
+                    disabled={savingSettings}
+                    onChange={(e) =>
+                      handleUpdateSettings({ autoCheckUpdates: e.target.checked })
+                    }
+                  />
+                  <span className="toggle-slider" />
+                </label>
+              </div>
+
+              <div
+                className={`settings-row ${!settings.autoCheckUpdates ? 'settings-row-disabled' : ''}`}
+              >
+                <div className="settings-row-text">
+                  <div className="settings-row-title">{t('settings.autoUpdateTitle')}</div>
+                  <div className="settings-row-desc">
+                    {settings.autoCheckUpdates
+                      ? t('settings.autoUpdateDesc')
+                      : t('settings.autoUpdateRequiresCheck')}
+                  </div>
+                </div>
+                <label className="toggle">
+                  <input
+                    type="checkbox"
+                    checked={settings.autoUpdate}
+                    disabled={savingSettings || !settings.autoCheckUpdates}
+                    onChange={(e) => handleUpdateSettings({ autoUpdate: e.target.checked })}
+                  />
+                  <span className="toggle-slider" />
+                </label>
+              </div>
+
+              <div
+                className={`settings-row ${!settings.autoCheckUpdates ? 'settings-row-disabled' : ''}`}
+              >
+                <div className="settings-row-text">
+                  <div className="settings-row-title">{t('settings.intervalTitle')}</div>
+                  <div className="settings-row-desc">{t('settings.intervalDesc')}</div>
+                </div>
+                <select
+                  className="form-input settings-select"
+                  value={settings.updateCheckIntervalHours}
+                  disabled={savingSettings || !settings.autoCheckUpdates}
+                  onChange={(e) =>
+                    handleUpdateSettings({ updateCheckIntervalHours: Number(e.target.value) })
+                  }
+                >
+                  {UPDATE_CHECK_INTERVAL_OPTIONS.map(({ hours, labelKey }) => (
+                    <option key={hours} value={hours}>
+                      {t(labelKey)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Config File Path */}
+            {settingsFile && (
+              <div className="form-field">
+                <label>{t('settings.configFileLabel')}</label>
+                <div className="code-block-wrap">
+                  <pre className="code-block">{settingsFile}</pre>
+                  <button
+                    type="button"
+                    className="copy-btn"
+                    onClick={() => handleCopySnippet('settings-file', settingsFile)}
+                  >
+                    {copiedKey === 'settings-file' ? t('action.copied') : t('action.copy')}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="modal-footer">
+              <button className="btn btn-primary" onClick={() => setShowSettingsModal(false)}>
                 {t('action.done')}
               </button>
             </div>

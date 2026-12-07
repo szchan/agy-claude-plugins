@@ -70,7 +70,9 @@ All three surfaces (Desktop UI, skills, CLI) share one state directory:
 - **Files**:
   - `marketplaces.json`: `MarketplaceConfig[]`
   - `installed.json`: `InstalledPluginRecord[]` (maps `installedName` ↔ `originalName@marketplaceId`, version, timestamp, source, `compatReport`)
+  - `settings.json`: `PluginSettings` (`autoCheckUpdates` default `true`, `autoUpdate` default `true`, `updateCheckIntervalHours` default `6`, clamped `1..168`)
   - `cache/<marketplace-id>.json`: `{ marketplaceId, fetchedAt, catalog }`
+  - `cache/self-update.json`: `{ checkedAt, manifest?, installedPendingVersion?, installedAt?, lastError? }`
 
 ---
 
@@ -121,6 +123,8 @@ All three surfaces (Desktop UI, skills, CLI) share one state directory:
 | `ui_uninstall_plugin` | App-only (`["app"]`) | Uninstall plugin |
 | `ui_enable_plugin` / `ui_disable_plugin` | App-only (`["app"]`) | Enable or disable installed plugin |
 | `ui_get_cli_setup` | App-only (`["app"]`) | Return OS-specific PATH & shell-shim setup snippets (`macLinux`, `windows`, flat fields) |
+| `ui_get_settings` / `ui_update_settings` | App-only (`["app"]`) | Read or update `settings.json` preferences (`autoCheckUpdates`, `autoUpdate`, `updateCheckIntervalHours`) and cached self-update status |
+| `ui_check_self_update` / `ui_apply_self_update` | App-only (`["app"]`) | Check GitHub Releases `latest.json` (or run interval-gated auto-update cycle) and apply SLSA-verified + SHA-256-verified self-update |
 | `claude_marketplace_list` / `add` / `remove` | Model | Marketplace management for `/claude-marketplace` skill |
 | `claude_plugin_search` / `inspect` / `install` / `uninstall` / `toggle` / `list_installed` | Model | Plugin lifecycle for `/claude-plugin` skill (supports both marketplace `<plugin>@<marketplace>` and direct `source`, `ref`, `subpath`, `targetName`, `autoPrefixOnCollision`) |
 
@@ -130,7 +134,7 @@ All three surfaces (Desktop UI, skills, CLI) share one state directory:
 - Client-side pagination (`60` items per page + **Show more** button).
 - Pre-install inspection modal showing compatibility badge, component counts, required MCP variables, issues list, editable install name, and `autoPrefixOnCollision` toggle.
 - Per-card enable/disable toggle switch and **Uninstall** button (direct-installed plugins show a `Direct` badge and `sourceLabel`).
-- **+ Add Marketplace** modal, **+ Add Plugin** modal (supporting both **From Marketplace** with cross-marketplace `Search All` + instant suggestions and **Direct Source (Git / Local)** with optional branch/tag/SHA, subdirectory path, custom install name, collision auto-prefix toggle, and 2-step compatibility preview), and **CLI Setup** modal with **macOS / Linux**, **Windows (PowerShell)**, and **Fish** tabs + copy buttons.
+- **+ Add Marketplace** modal, **+ Add Plugin** modal (supporting both **From Marketplace** with cross-marketplace `Search All` + instant suggestions and **Direct Source (Git / Local)** with optional branch/tag/SHA, subdirectory path, custom install name, collision auto-prefix toggle, and 2-step compatibility preview), **CLI Setup** modal with **macOS / Linux**, **Windows (PowerShell)**, and **Fish** tabs + copy buttons, and **Settings** modal (auto-check/auto-update toggles, check interval, manual check & update with SLSA + SHA-256 verification, release notes link, and `settings.json` path) plus a lightweight top update banner when an update is available or pending restart.
 - **Automatic UI i18n** (`src/ui/i18n/`): Syncs with Antigravity's `hostContext.locale` (and `hostcontextchanged` updates), falls back to browser/OS language (`navigator.languages` / `navigator.language`) when the host omits `locale`, and falls back to `en` for unsupported languages. Supports 8 locales: `en`, `zh-CN`, `zh-TW`, `ja`, `ko`, `es`, `fr`, `de`.
 
 ---
@@ -151,7 +155,10 @@ All three surfaces (Desktop UI, skills, CLI) share one state directory:
 - `agy-cpm install <plugin[@marketplace] | owner/repo | url | path> [--marketplace <id>] [--ref <ref>] [--subpath <dir>] [--name <target>] [--no-prefix] [--dry-run]`
 - `agy-cpm uninstall <name>` | `enable <name>` | `disable <name>` | `list [--json]`
 - `agy-cpm shell-init [zsh|bash|fish|powershell]` (aliases: `pwsh`, `ps1`; defaults via OS/shell detection)
-- `agy-cpm doctor [--json]`
+- `agy-cpm self-update [--check] [--force] [--json]` (checks `latest.json` or downloads, verifies SHA-256 + SLSA provenance attestation, and installs via `agy plugin install`)
+- `agy-cpm config [list | get <key> | set <key> <value> | reset] [--json]` (manages `settings.json`)
+- `agy-cpm doctor [--json]` (includes `pluginVersion`, `settingsFile`, and `settings`)
+- `agy-cpm --version` / `-v` / `version`
 - Internal check: `agy-cpm --is-claude-marketplace <id>` (exits `0` only for registered non-Antigravity marketplaces)
 
 ### Opt-in Shell Shim Guarantees
@@ -165,7 +172,34 @@ Generated `agy` wrapper functions (`zsh`, `bash`, `fish`, `powershell`):
 
 ## 7. Cross-Platform & Distribution Requirements
 
-- **Supported platforms**: macOS (`darwin`), Linux (`linux`), Windows (`win32`), Node.js `>= 20.0.0`.
+- **Supported platforms**: macOS (`darwin`), Linux (`linux`), Windows (`win32`), Node.js `>= 22.0.0`.
 - **Lean runtime package**: `plugin.json`, `mcp_config.json`, `README.md`, `LICENSE`, `assets/`, `skills/`, `bin/` (`agy-cpm`, `agy-cpm.cmd`, `agy-cpm.ps1`), `dist/` (`mcp-server.mjs`, `agy-cpm.mjs`, `ui/index.html`).
-- **Release zip**: `release/claude-plugins-v<version>.zip` stages runtime items at archive root so `agy plugin validate --strict <zip>` and `agy plugin install <zip>` succeed directly.
-- **Installers**: `scripts/install.sh` (macOS/Linux) and `scripts/install.ps1` (Windows) support zero-build installation from GitHub or local checkout, with optional `--with-cli`/`-WithCli` and `--with-shim`/`-WithShim`.
+- **GitHub Release Artifacts (CI-built + SLSA-attested)**:
+  - `claude-plugins-v<version>.zip`: stages runtime items at archive root so `agy plugin validate --strict <zip>` and `agy plugin install <zip>` succeed directly.
+  - `claude-plugins-v<version>.sigstore.json`: Sigstore SLSA build provenance attestation bundle attached directly to the GitHub Release alongside the zip.
+  - `SHA256SUMS.txt`: standard `<sha256>  claude-plugins-v<version>.zip` checksum file.
+  - `latest.json`: machine-readable release manifest (`schemaVersion: 1`) fetched via `https://github.com/<repo>/releases/latest/download/latest.json` (avoiding GitHub REST API rate limits) for installers and self-update checks:
+    ```json
+    {
+      "schemaVersion": 1,
+      "name": "claude-plugins",
+      "version": "0.1.0",
+      "tag": "v0.1.0",
+      "publishedAt": "2026-12-07T00:00:00.000Z",
+      "minNodeVersion": "22.0.0",
+      "releaseUrl": "https://github.com/szchan/agy-claude-plugins/releases/tag/v0.1.0",
+      "notes": "...",
+      "asset": {
+        "name": "claude-plugins-v0.1.0.zip",
+        "url": "https://github.com/szchan/agy-claude-plugins/releases/download/v0.1.0/claude-plugins-v0.1.0.zip",
+        "sha256": "<64-hex>",
+        "size": 364027
+      },
+      "attestation": {
+        "name": "claude-plugins-v0.1.0.sigstore.json",
+        "url": "https://github.com/szchan/agy-claude-plugins/releases/download/v0.1.0/claude-plugins-v0.1.0.sigstore.json"
+      }
+    }
+    ```
+  - Semver prerelease tags (`vX.Y.Z-<pre>`) publish with `prerelease: true` so they do not overwrite `/releases/latest`.
+- **Installers & Self-Update Security**: `scripts/install.sh` (macOS/Linux), `scripts/install.ps1` (Windows), and runtime self-update (`src/core/self-update.ts` + `src/core/slsa-verifier.ts`) default to downloading the latest GitHub Release `.zip` via `latest.json`, verifying SHA-256, and enforcing fail-closed **SLSA Build Provenance** verification (pinned to GitHub Actions OIDC issuer, `szchan/agy-claude-plugins/.github/workflows/release.yml`, and `refs/tags/v<version>`). Installers also support `--version`/`-Version` for pinned releases, `--ref`/`-Ref` for explicit branch/source installs, `--skip-attestation`/`-SkipAttestation` to opt out explicitly, and `--with-cli`/`-WithCli` and `--with-shim`/`-WithShim`.
