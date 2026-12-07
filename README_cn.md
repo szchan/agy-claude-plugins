@@ -22,7 +22,7 @@
 
 ### 方式一：一键安装脚本（macOS / Linux）
 
-安装脚本默认会通过 `latest.json` 下载最新正式 GitHub Release `.zip` 并校验 SHA-256：
+安装脚本默认会通过 `latest.json` 下载最新正式 GitHub Release `.zip`，校验其 SHA-256 哈希，并强制执行 **SLSA Build Provenance** 来源证明校验（优先 `gh attestation verify`、`cosign` 或 Node `sigstore` 回退校验）：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/szchan/agy-claude-plugins/main/scripts/install.sh | bash -s -- --with-cli --with-shim
@@ -30,6 +30,7 @@ curl -fsSL https://raw.githubusercontent.com/szchan/agy-claude-plugins/main/scri
 
 - 如需安装指定版本，可传入 `--version <x.y.z>`。
 - 如需直接从 GitHub 指定分支或源码安装（非 Release），可传入 `--ref <branch|tag>`（如 `--ref develop`）。
+- 仅在明确需要跳过 SLSA 构建来源校验时传入 `--skip-attestation`（不推荐）。
 - 如果只需要 Desktop 侧边栏、对话内 Skills 和独立的 `agy-cpm` CLI，去掉 `--with-shim`。
 - 如果只需要 Antigravity Desktop 插件和 Skills，去掉 `--with-cli`。
 
@@ -40,7 +41,7 @@ $script = Invoke-RestMethod "https://raw.githubusercontent.com/szchan/agy-claude
 & ([scriptblock]::Create($script)) -WithCli -WithShim
 ```
 
-- 支持 `-Version <x.y.z>` 安装指定 Release，或 `-Ref <branch|tag>` 从源码分支安装。
+- 支持 `-Version <x.y.z>` 安装指定 Release，或 `-Ref <branch|tag>` 从源码分支安装（也可传入 `-SkipAttestation` 跳过 SLSA 来源校验）。
 
 ### 方式三：通过 GitHub Release `.zip` 或 `git clone` 安装
 
@@ -94,7 +95,9 @@ Invoke-Expression (& agy-cpm shell-init powershell | Out-String)
 ### 常用 CLI 命令
 
 ```bash
-agy-cpm doctor                         # 诊断 OS、Node、agy CLI、git 与共享状态目录
+agy-cpm doctor                         # 诊断 OS、Node、agy CLI、git、配置文件与共享状态目录
+agy-cpm self-update [--check]          # 检查或安装经 SLSA 校验的插件自更新
+agy-cpm config [list|get|set|reset]    # 查看或修改 settings.json（autoCheckUpdates、autoUpdate、interval）
 agy-cpm marketplace list
 agy-cpm marketplace add anthropics/skills
 agy-cpm marketplace update

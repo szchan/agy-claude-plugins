@@ -22,7 +22,7 @@ Bring the **Claude Code Plugin Marketplace** ecosystem into **Google Antigravity
 
 ### Option 1: One-Line Installer (macOS / Linux)
 
-By default, the installer fetches the latest verified GitHub Release `.zip` via `latest.json` and verifies its SHA-256 checksum:
+By default, the installer fetches the latest verified GitHub Release `.zip` via `latest.json`, verifies its SHA-256 checksum, and enforces **SLSA Build Provenance** attestation verification (`gh attestation verify`, `cosign`, or Node `sigstore` fallback):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/szchan/agy-claude-plugins/main/scripts/install.sh | bash -s -- --with-cli --with-shim
@@ -30,6 +30,7 @@ curl -fsSL https://raw.githubusercontent.com/szchan/agy-claude-plugins/main/scri
 
 - Pass `--version <x.y.z>` to install a specific release version.
 - Pass `--ref <branch|tag>` (e.g. `--ref develop`) to install directly from a GitHub branch/source archive instead of a Release.
+- Pass `--skip-attestation` only if you intentionally want to bypass SLSA provenance verification (not recommended).
 - Omit `--with-shim` if you only want the Desktop sidebar, in-chat skills, and standalone `agy-cpm` CLI.
 - Omit `--with-cli` if you only want the Antigravity Desktop plugin & skills.
 
@@ -40,7 +41,7 @@ $script = Invoke-RestMethod "https://raw.githubusercontent.com/szchan/agy-claude
 & ([scriptblock]::Create($script)) -WithCli -WithShim
 ```
 
-- Pass `-Version <x.y.z>` for a specific release, or `-Ref <branch|tag>` to install from a source branch.
+- Pass `-Version <x.y.z>` for a specific release, or `-Ref <branch|tag>` to install from a source branch (or `-SkipAttestation` to bypass SLSA provenance verification).
 
 ### Option 3: Install from GitHub Release `.zip` or `git clone`
 
@@ -94,7 +95,9 @@ Invoke-Expression (& agy-cpm shell-init powershell | Out-String)
 ### CLI Commands
 
 ```bash
-agy-cpm doctor                         # Check OS, Node, agy CLI, git, and shared state path
+agy-cpm doctor                         # Check OS, Node, agy CLI, git, config, and shared state path
+agy-cpm self-update [--check]          # Check for or install SLSA-verified plugin self-updates
+agy-cpm config [list|get|set|reset]    # View or update settings.json (autoCheckUpdates, autoUpdate, interval)
 agy-cpm marketplace list
 agy-cpm marketplace add anthropics/skills
 agy-cpm marketplace update

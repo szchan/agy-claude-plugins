@@ -95,7 +95,7 @@ When changing `src/mcp/` or `src/core/`, run `npm run build` and restart the `cl
    git push origin v<version>
    ```
    - Semver prerelease tags containing a hyphen (e.g. `v0.2.0-rc.1`) are automatically marked `prerelease: true` so they do not override `/releases/latest`.
-   - GitHub Actions ([`.github/workflows/release.yml`](./.github/workflows/release.yml)) runs checks, builds `claude-plugins-v<version>.zip`, `SHA256SUMS.txt`, and `latest.json`, signs SLSA build provenance attestations (`actions/attest-build-provenance`), and publishes the GitHub Release.
+   - GitHub Actions ([`.github/workflows/release.yml`](./.github/workflows/release.yml)) runs checks, builds `claude-plugins-v<version>.zip`, `SHA256SUMS.txt`, and `latest.json`, signs SLSA build provenance attestations (`actions/attest-build-provenance`) and uploads `claude-plugins-v<version>.sigstore.json` to the GitHub Release for fail-closed verification by installers and `agy-cpm self-update`, and publishes the GitHub Release.
    - Users and maintainers can verify downloaded release artifacts with:
      ```bash
      gh attestation verify claude-plugins-v<version>.zip --repo szchan/agy-claude-plugins

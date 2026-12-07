@@ -90,6 +90,26 @@ if (!manifest.asset || typeof manifest.asset !== 'object') {
   }
 }
 
+const expectedAttestationName = `claude-plugins-v${version}.sigstore.json`;
+const expectedAttestationUrlSuffix = `/v${version}/${expectedAttestationName}`;
+if (!manifest.attestation || typeof manifest.attestation !== 'object') {
+  errors.push('latest.json.attestation is missing');
+} else {
+  if (manifest.attestation.name !== expectedAttestationName) {
+    errors.push(
+      `latest.json.attestation.name "${manifest.attestation.name}" !== "${expectedAttestationName}"`
+    );
+  }
+  if (
+    typeof manifest.attestation.url !== 'string' ||
+    !manifest.attestation.url.endsWith(expectedAttestationUrlSuffix)
+  ) {
+    errors.push(
+      `latest.json.attestation.url "${manifest.attestation.url}" must end with "${expectedAttestationUrlSuffix}"`
+    );
+  }
+}
+
 const sumsContent = fs.readFileSync(sumsPath, 'utf8').trim();
 const expectedSumLine = `${actualSha256}  ${archiveName}`;
 if (sumsContent !== expectedSumLine) {

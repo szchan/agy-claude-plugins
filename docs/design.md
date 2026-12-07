@@ -56,7 +56,9 @@ flowchart TB
 | Module | Responsibility |
 | :--- | :--- |
 | `src/core/types.ts` | Shared TypeScript interfaces for marketplaces, catalog entries, sources, compatibility reports, and installed records. |
-| `src/core/store.ts` | Lazy directory initialization, default marketplace seeding, 15-minute catalog cache read/write, and cross-platform atomic JSON persistence. |
+| `src/core/store.ts` | Lazy directory initialization, default marketplace seeding, 15-minute catalog cache read/write, persistent `settings.json` configuration, `cache/self-update.json` state, and cross-platform atomic JSON persistence. |
+| `src/core/self-update.ts` | Self-update engine (`SelfUpdater`): interval-gated release check against `latest.json`, download + SHA-256 check, fail-closed SLSA attestation gate, temp extraction to `claude-plugins/`, `AgyBridge.installPlugin()` installation, and pending-restart tracking. |
+| `src/core/slsa-verifier.ts` | Cryptographic Sigstore / SLSA Build Provenance v1 verifier pinning GitHub Actions OIDC issuer, repository, `.github/workflows/release.yml`, and `refs/tags/v<version>` before any archive extraction. |
 | `src/core/marketplace.ts` | Input parsing (`parseMarketplaceInput`, `isLocalPathInput`), catalog validation, raw HTTP fetch with Git sparse-clone fallback. |
 | `src/core/plugin-source.ts` | Direct standalone plugin source parsing (`parseDirectPluginInput`, `parsePluginTargetInput`, `formatPluginSourceLabel`) across GitHub shorthand/URLs, Git/SSH URLs, local paths, and `<plugin>@<marketplace>` targets. |
 | `src/core/fetcher.ts` | Sparse Git checkout (`--depth 1 --filter=blob:none --sparse`), pinned SHA checkout, and local directory copying across both marketplace entries (`fetchPluginSource`) and direct plugin specs (`fetchDirectPluginSource`). |
@@ -85,6 +87,15 @@ flowchart TB
   -> (if install) abort on severity:"error" -> agy.installPlugin(stagedDir) -> upsert installed.json -> cleanup
 ```
 Staging into a directory literally named `<targetName>` ensures `agy plugin install <stagedDir>` registers the plugin under the exact resolved/prefixed directory name.
+
+### Self-Update Flow
+1. On MCP server startup (`main()`) or Desktop UI connect (if `settings.autoCheckUpdates` is enabled and `cache/self-update.json` exceeds `updateCheckIntervalHours`), `SelfUpdater` fetches `latest.json` from GitHub Releases. Manual checks bypass the TTL.
+2. When applying an update (automatically if `settings.autoUpdate` is enabled and not on `0.0.0-dev`, or manually via UI / `agy-cpm self-update`), `SelfUpdater` verifies:
+   - Release asset URL origin matches the expected GitHub release prefix (when no custom override is set).
+   - `minNodeVersion` is satisfied.
+   - Downloaded `.zip` SHA-256 matches `manifest.asset.sha256`.
+   - **Fail-closed SLSA Build Provenance attestation** (`verifySlsaAttestation`) passes Sigstore verification against `.sigstore.json` release asset (or GitHub Attestations API fallback) with pinned OIDC issuer, repository, `.github/workflows/release.yml`, and `refs/tags/v<version>`.
+3. Only after verification passes is the `.zip` extracted into `<tmp>/claude-plugins`, checked for required runtime files, and installed via `agy.installPlugin()`, recording `installedPendingVersion` until Antigravity reloads.
 
 ---
 

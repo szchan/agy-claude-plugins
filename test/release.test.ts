@@ -200,6 +200,10 @@ describe('release-utils helpers', () => {
         sha256: 'a'.repeat(64),
         size: 123456,
       },
+      attestation: {
+        name: 'claude-plugins-v0.2.0.sigstore.json',
+        url: 'https://github.com/szchan/agy-claude-plugins/releases/download/v0.2.0/claude-plugins-v0.2.0.sigstore.json',
+      },
     });
   });
 

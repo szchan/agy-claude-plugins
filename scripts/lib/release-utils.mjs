@@ -186,6 +186,7 @@ export function buildReleaseManifest({
 }) {
   const cleanVersion = version.replace(/^v/, '');
   const tag = `v${cleanVersion}`;
+  const attestationName = `claude-plugins-${tag}.sigstore.json`;
   return {
     schemaVersion: 1,
     name: 'claude-plugins',
@@ -200,6 +201,10 @@ export function buildReleaseManifest({
       url: `https://github.com/${repo}/releases/download/${tag}/${assetName}`,
       sha256,
       size,
+    },
+    attestation: {
+      name: attestationName,
+      url: `https://github.com/${repo}/releases/download/${tag}/${attestationName}`,
     },
   };
 }

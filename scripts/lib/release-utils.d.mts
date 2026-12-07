@@ -31,6 +31,10 @@ export interface ReleaseManifest {
     sha256: string;
     size: number;
   };
+  attestation: {
+    name: string;
+    url: string;
+  };
 }
 
 export interface VerifyBundleOptions {

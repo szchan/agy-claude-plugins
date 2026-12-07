@@ -135,6 +135,9 @@ export function createServer(manager = new ClaudePluginManager()): McpServer {
             installed,
             initialMarketplaceId,
             dataDir: manager.store.dataDir,
+            settings: manager.getSettings(),
+            settingsFile: manager.store.settingsFile,
+            selfUpdate: manager.getSelfUpdateStatus(),
           }
         );
       } catch (err) {
@@ -163,6 +166,9 @@ export function createServer(manager = new ClaudePluginManager()): McpServer {
           marketplaces,
           installed,
           dataDir: manager.store.dataDir,
+          settings: manager.getSettings(),
+          settingsFile: manager.store.settingsFile,
+          selfUpdate: manager.getSelfUpdateStatus(),
         });
       } catch (err) {
         return errorResult(err);
@@ -511,6 +517,111 @@ export function createServer(manager = new ClaudePluginManager()): McpServer {
     }
   );
 
+  registerAppTool(
+    server,
+    'ui_get_settings',
+    {
+      description: 'Get plugin settings, config file path, and cached self-update status.',
+      _meta: APP_ONLY_META,
+    },
+    async () => {
+      try {
+        return jsonResult('OK', {
+          settings: manager.getSettings(),
+          settingsFile: manager.store.settingsFile,
+          selfUpdate: manager.getSelfUpdateStatus(),
+        });
+      } catch (err) {
+        return errorResult(err);
+      }
+    }
+  );
+
+  registerAppTool(
+    server,
+    'ui_update_settings',
+    {
+      description: 'Update plugin configuration settings.',
+      inputSchema: {
+        autoCheckUpdates: z.boolean().optional(),
+        autoUpdate: z.boolean().optional(),
+        updateCheckIntervalHours: z.number().int().min(1).max(168).optional(),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async ({ autoCheckUpdates, autoUpdate, updateCheckIntervalHours }) => {
+      try {
+        const settings = manager.updateSettings({
+          ...(autoCheckUpdates !== undefined ? { autoCheckUpdates } : {}),
+          ...(autoUpdate !== undefined ? { autoUpdate } : {}),
+          ...(updateCheckIntervalHours !== undefined ? { updateCheckIntervalHours } : {}),
+        });
+        return jsonResult('Updated plugin settings', {
+          settings,
+          settingsFile: manager.store.settingsFile,
+          selfUpdate: manager.getSelfUpdateStatus(),
+        });
+      } catch (err) {
+        return errorResult(err);
+      }
+    }
+  );
+
+  registerAppTool(
+    server,
+    'ui_check_self_update',
+    {
+      description: 'Check for plugin updates (or run the automatic check/update cycle).',
+      inputSchema: {
+        force: z.boolean().optional(),
+        autoApply: z.boolean().optional(),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async ({ force, autoApply }) => {
+      try {
+        const status = autoApply
+          ? await manager.runAutoUpdateCycle()
+          : await manager.checkSelfUpdate({ force: force ?? true });
+        return jsonResult(`Self-update check: ${status.state}`, {
+          status,
+          settings: manager.getSettings(),
+        });
+      } catch (err) {
+        return errorResult(err);
+      }
+    }
+  );
+
+  registerAppTool(
+    server,
+    'ui_apply_self_update',
+    {
+      description: 'Download, SLSA-verify, and install the latest claude-plugins release.',
+      inputSchema: {
+        force: z.boolean().optional(),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async ({ force }) => {
+      try {
+        const result = await manager.applySelfUpdate({ force });
+        return jsonResult(
+          result.updated
+            ? `Updated claude-plugins to v${result.newVersion}`
+            : `Already on v${result.newVersion}`,
+          {
+            result,
+            status: result.status,
+            settings: manager.getSettings(),
+          }
+        );
+      } catch (err) {
+        return errorResult(err);
+      }
+    }
+  );
+
   // ---------------------------------------------------------------------------
   // 4. Model-visible tools (used by /claude-plugin and /claude-marketplace skills)
   // ---------------------------------------------------------------------------
@@ -814,9 +925,12 @@ export function createServer(manager = new ClaudePluginManager()): McpServer {
 }
 
 async function main() {
-  const server = createServer();
+  const manager = new ClaudePluginManager();
+  const server = createServer(manager);
   const transport = new StdioServerTransport();
   await server.connect(transport);
+  // Run interval-gated auto-check/auto-update non-blockingly after MCP connect
+  void manager.runAutoUpdateCycle().catch(() => {});
 }
 
 // Run when invoked directly as entrypoint

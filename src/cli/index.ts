@@ -4,6 +4,11 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { buildExecEnv, CliAgyBridge } from '../core/agy-bridge.js';
 import { ClaudePluginManager } from '../core/manager.js';
+import {
+  MAX_UPDATE_CHECK_INTERVAL_HOURS,
+  MIN_UPDATE_CHECK_INTERVAL_HOURS,
+} from '../core/store.js';
+import type { PluginSettings } from '../core/types.js';
 import { APP_VERSION } from '../core/version.js';
 import {
   detectDefaultShell,
@@ -33,6 +38,8 @@ Usage:
   agy-cpm list [--json]
 
   agy-cpm shell-init [zsh|bash|fish|powershell]
+  agy-cpm self-update [--check] [--force] [--json]
+  agy-cpm config [list | get <key> | set <key> <value> | reset] [--json]
   agy-cpm doctor [--json]
   agy-cpm --version
   agy-cpm help
@@ -81,6 +88,36 @@ function parseFlags(args: string[]): { positional: string[]; flags: Record<strin
 function resolveBinEntryPath(platform: NodeJS.Platform = process.platform): string {
   const binName = platform === 'win32' ? 'agy-cpm.cmd' : 'agy-cpm';
   return path.resolve(__dirname, '../bin', binName);
+}
+
+function resolveConfigKey(rawKey: string): keyof PluginSettings | null {
+  const normalized = rawKey.trim().toLowerCase().replace(/[_-]/g, '');
+  if (normalized === 'autocheckupdates') return 'autoCheckUpdates';
+  if (normalized === 'autoupdate') return 'autoUpdate';
+  if (normalized === 'updatecheckintervalhours' || normalized === 'interval') {
+    return 'updateCheckIntervalHours';
+  }
+  return null;
+}
+
+function parseBooleanConfigValue(raw: string): boolean | null {
+  const normalized = raw.trim().toLowerCase();
+  if (['true', '1', 'yes', 'on'].includes(normalized)) return true;
+  if (['false', '0', 'no', 'off'].includes(normalized)) return false;
+  return null;
+}
+
+function parseIntervalConfigValue(raw: string): number | null {
+  if (!/^\d+$/.test(raw.trim())) return null;
+  const num = Number(raw.trim());
+  if (
+    !Number.isInteger(num) ||
+    num < MIN_UPDATE_CHECK_INTERVAL_HOURS ||
+    num > MAX_UPDATE_CHECK_INTERVAL_HOURS
+  ) {
+    return null;
+  }
+  return num;
 }
 
 async function checkGitVersion(): Promise<string | null> {
@@ -156,6 +193,7 @@ export async function runCli(
         checkGitVersion(),
       ]);
       const marketplaces = manager.listMarketplaces();
+      const settings = manager.getSettings();
       const info = {
         pluginVersion: APP_VERSION,
         platform: process.platform,
@@ -167,6 +205,8 @@ export async function runCli(
         gitVersion,
         gitAvailable: Boolean(gitVersion),
         dataDir: manager.store.dataDir,
+        settingsFile: manager.store.settingsFile,
+        settings,
         marketplacesCount: marketplaces.length,
         cliBinPath: resolveBinEntryPath(),
       };
@@ -182,10 +222,197 @@ export async function runCli(
         `agy CLI:       ${info.agyBinary} (${info.agyReachable ? info.agyVersion : 'NOT FOUND / unreachable'})`,
         `git:           ${info.gitAvailable ? info.gitVersion : 'NOT FOUND'}`,
         `Data Dir:      ${info.dataDir}`,
+        `Config File:   ${info.settingsFile}`,
+        `Auto Updates:  check=${settings.autoCheckUpdates}, install=${settings.autoUpdate}, interval=${settings.updateCheckIntervalHours}h`,
         `Marketplaces:  ${info.marketplacesCount} registered`,
         `agy-cpm Bin:   ${info.cliBinPath}`,
       ];
       return { exitCode: 0, stdout: lines.join('\n') + '\n', stderr: '' };
+    }
+
+    if (cmd === 'self-update') {
+      const checkOnly = Boolean(flags.check);
+      const force = Boolean(flags.force);
+
+      if (checkOnly) {
+        const status = await manager.checkSelfUpdate({ force: true });
+        if (asJson) {
+          return {
+            exitCode: status.state === 'error' ? 1 : 0,
+            stdout: JSON.stringify(status, null, 2) + '\n',
+            stderr: '',
+          };
+        }
+        if (status.state === 'error') {
+          return {
+            exitCode: 1,
+            stdout: '',
+            stderr: `Error: ${status.error || 'Failed to check for updates.'}\n`,
+          };
+        }
+        if (status.updateAvailable && status.manifest) {
+          const lines = [
+            `Update available: v${status.currentVersion} -> v${status.manifest.version}`,
+            `Release: ${status.manifest.releaseUrl}`,
+          ];
+          if (status.manifest.notes) {
+            lines.push('', status.manifest.notes);
+          }
+          lines.push('', 'Run "agy-cpm self-update" to install with SLSA + SHA-256 verification.');
+          return { exitCode: 0, stdout: lines.join('\n') + '\n', stderr: '' };
+        }
+        if (status.restartRequired && status.installedPendingVersion) {
+          return {
+            exitCode: 0,
+            stdout: `Update v${status.installedPendingVersion} is already installed. Restart Antigravity to load it (running v${status.currentVersion}).\n`,
+            stderr: '',
+          };
+        }
+        return {
+          exitCode: 0,
+          stdout: `claude-plugins v${status.currentVersion} is up to date.\n`,
+          stderr: '',
+        };
+      }
+
+      const result = await manager.applySelfUpdate({ force });
+      if (asJson) {
+        return { exitCode: 0, stdout: JSON.stringify(result, null, 2) + '\n', stderr: '' };
+      }
+      if (!result.updated) {
+        if (result.restartRequired) {
+          return {
+            exitCode: 0,
+            stdout: `Update v${result.newVersion} is already installed. Restart Antigravity to load it (running v${result.previousVersion}).\n`,
+            stderr: '',
+          };
+        }
+        return {
+          exitCode: 0,
+          stdout: `claude-plugins v${result.previousVersion} is already up to date.\n`,
+          stderr: '',
+        };
+      }
+      const slsaLine = result.attestation
+        ? `SLSA provenance verified (${result.attestation.signerWorkflow} @ ${result.attestation.sourceRef}).`
+        : 'SHA-256 verified.';
+      return {
+        exitCode: 0,
+        stdout: `Updated claude-plugins v${result.previousVersion} -> v${result.newVersion}. ${slsaLine}\nRestart Antigravity Desktop / reload MCP server to activate the new version.\n`,
+        stderr: '',
+      };
+    }
+
+    if (cmd === 'config' || cmd === 'settings') {
+      const sub = positional[1] || 'list';
+
+      if (sub === 'list') {
+        const settings = manager.getSettings();
+        if (asJson) {
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({ settingsFile: manager.store.settingsFile, settings }, null, 2) + '\n',
+            stderr: '',
+          };
+        }
+        const lines = [
+          `Config File: ${manager.store.settingsFile}`,
+          `autoCheckUpdates: ${settings.autoCheckUpdates}`,
+          `autoUpdate: ${settings.autoUpdate}`,
+          `updateCheckIntervalHours: ${settings.updateCheckIntervalHours}`,
+        ];
+        return { exitCode: 0, stdout: lines.join('\n') + '\n', stderr: '' };
+      }
+
+      if (sub === 'get') {
+        const rawKey = positional[2];
+        if (!rawKey) {
+          return { exitCode: 1, stdout: '', stderr: 'Usage: agy-cpm config get <key>\n' };
+        }
+        const key = resolveConfigKey(rawKey);
+        if (!key) {
+          return {
+            exitCode: 1,
+            stdout: '',
+            stderr: `Unknown config key "${rawKey}". Valid keys: autoCheckUpdates, autoUpdate, updateCheckIntervalHours.\n`,
+          };
+        }
+        const settings = manager.getSettings();
+        const value = settings[key];
+        if (asJson) {
+          return { exitCode: 0, stdout: JSON.stringify({ key, value }, null, 2) + '\n', stderr: '' };
+        }
+        return { exitCode: 0, stdout: `${value}\n`, stderr: '' };
+      }
+
+      if (sub === 'set') {
+        const rawKey = positional[2];
+        const rawVal = positional[3];
+        if (!rawKey || rawVal === undefined) {
+          return {
+            exitCode: 1,
+            stdout: '',
+            stderr: 'Usage: agy-cpm config set <key> <value>\n',
+          };
+        }
+        const key = resolveConfigKey(rawKey);
+        if (!key) {
+          return {
+            exitCode: 1,
+            stdout: '',
+            stderr: `Unknown config key "${rawKey}". Valid keys: autoCheckUpdates, autoUpdate, updateCheckIntervalHours.\n`,
+          };
+        }
+        let patch: Partial<PluginSettings>;
+        if (key === 'updateCheckIntervalHours') {
+          const parsed = parseIntervalConfigValue(rawVal);
+          if (parsed === null) {
+            return {
+              exitCode: 1,
+              stdout: '',
+              stderr: `Invalid interval "${rawVal}". Expected an integer between ${MIN_UPDATE_CHECK_INTERVAL_HOURS} and ${MAX_UPDATE_CHECK_INTERVAL_HOURS}.\n`,
+            };
+          }
+          patch = { updateCheckIntervalHours: parsed };
+        } else {
+          const parsed = parseBooleanConfigValue(rawVal);
+          if (parsed === null) {
+            return {
+              exitCode: 1,
+              stdout: '',
+              stderr: `Invalid boolean value "${rawVal}" for ${key}. Use true or false.\n`,
+            };
+          }
+          patch = key === 'autoCheckUpdates' ? { autoCheckUpdates: parsed } : { autoUpdate: parsed };
+        }
+        const updated = manager.updateSettings(patch);
+        if (asJson) {
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({ settingsFile: manager.store.settingsFile, settings: updated }, null, 2) + '\n',
+            stderr: '',
+          };
+        }
+        return { exitCode: 0, stdout: `Set ${key} = ${updated[key]}\n`, stderr: '' };
+      }
+
+      if (sub === 'reset') {
+        const settings = manager.resetSettings();
+        if (asJson) {
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({ settingsFile: manager.store.settingsFile, settings }, null, 2) + '\n',
+            stderr: '',
+          };
+        }
+        return { exitCode: 0, stdout: 'Reset settings to defaults.\n', stderr: '' };
+      }
+
+      return {
+        exitCode: 1,
+        stdout: '',
+        stderr: `Unknown config subcommand "${sub}". Use list, get, set, or reset.\n`,
+      };
     }
 
     if (cmd === 'marketplace' || cmd === 'mp') {

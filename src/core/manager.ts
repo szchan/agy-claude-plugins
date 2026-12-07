@@ -14,6 +14,7 @@ import {
   parsePluginTargetInput,
   type ParsedDirectPluginSpec,
 } from './plugin-source.js';
+import { SelfUpdater, type SelfUpdaterOptions } from './self-update.js';
 import { StateStore } from './store.js';
 import {
   DIRECT_MARKETPLACE_ID,
@@ -26,6 +27,9 @@ import {
   type InstalledPluginRecord,
   type InstalledPluginSummary,
   type MarketplaceConfig,
+  type PluginSettings,
+  type SelfUpdateApplyResult,
+  type SelfUpdateStatus,
 } from './types.js';
 
 const DEFAULT_CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes
@@ -34,6 +38,7 @@ export interface ManagerOptions {
   dataDir?: string;
   agyBridge?: AgyBridge;
   cacheTtlMs?: number;
+  selfUpdater?: Omit<SelfUpdaterOptions, 'store' | 'agy'>;
 }
 
 export interface MarketplaceCatalogView {
@@ -165,12 +170,46 @@ function formatAuthor(author?: ClaudeMarketplacePluginEntry['author']): string |
 export class ClaudePluginManager {
   readonly store: StateStore;
   readonly agy: AgyBridge;
+  readonly selfUpdater: SelfUpdater;
   private readonly cacheTtlMs: number;
 
   constructor(options: ManagerOptions = {}) {
     this.store = new StateStore(options.dataDir);
     this.agy = options.agyBridge || new CliAgyBridge();
     this.cacheTtlMs = options.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS;
+    this.selfUpdater = new SelfUpdater({
+      store: this.store,
+      agy: this.agy,
+      ...(options.selfUpdater || {}),
+    });
+  }
+
+  getSettings(): PluginSettings {
+    return this.store.getSettings();
+  }
+
+  updateSettings(patch: Partial<PluginSettings>): PluginSettings {
+    return this.store.updateSettings(patch);
+  }
+
+  resetSettings(): PluginSettings {
+    return this.store.resetSettings();
+  }
+
+  getSelfUpdateStatus(): SelfUpdateStatus {
+    return this.selfUpdater.getCachedStatus();
+  }
+
+  checkSelfUpdate(opts?: { force?: boolean }): Promise<SelfUpdateStatus> {
+    return this.selfUpdater.checkForUpdate(opts);
+  }
+
+  applySelfUpdate(opts?: { force?: boolean }): Promise<SelfUpdateApplyResult> {
+    return this.selfUpdater.applyUpdate(opts);
+  }
+
+  runAutoUpdateCycle(): Promise<SelfUpdateStatus> {
+    return this.selfUpdater.runAutoUpdateCycle();
   }
 
   listMarketplaces(): MarketplaceConfig[] {

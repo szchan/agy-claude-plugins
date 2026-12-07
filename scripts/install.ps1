@@ -5,7 +5,8 @@ param(
     [string]$Version = $(if ($env:VERSION) { $env:VERSION } else { "" }),
     [string]$Ref = $(if ($env:REF) { $env:REF } else { "" }),
     [switch]$WithCli,
-    [switch]$WithShim
+    [switch]$WithShim,
+    [switch]$SkipAttestation
 )
 
 $ErrorActionPreference = "Stop"
@@ -153,8 +154,14 @@ try {
             throw "Invalid release manifest returned from $ManifestUrl."
         }
 
+        $RelVer = ([string]$Manifest.version) -replace '^v', ''
+        $ExpectedPrefix = "https://github.com/$Repo/releases/download/v$RelVer/"
+        if (-not ([string]$Manifest.asset.url).StartsWith($ExpectedPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw "Untrusted release asset URL: $($Manifest.asset.url) (expected prefix $ExpectedPrefix)"
+        }
+
         $ZipPath = Join-Path $TempDir $Manifest.asset.name
-        Write-Host "Downloading claude-plugins v$($Manifest.version) ($($Manifest.asset.name))..."
+        Write-Host "Downloading claude-plugins v$RelVer ($($Manifest.asset.name))..."
         Invoke-WebRequest -Uri $Manifest.asset.url -OutFile $ZipPath -UseBasicParsing
 
         Write-Host "Verifying SHA-256 checksum..."
@@ -162,6 +169,167 @@ try {
         $ExpectedSha = ([string]$Manifest.asset.sha256).ToLowerInvariant()
         if ($ActualSha -ne $ExpectedSha) {
             throw "SHA-256 mismatch: expected $ExpectedSha, got $ActualSha"
+        }
+
+        if ($SkipAttestation) {
+            Write-Warning "Skipping SLSA build provenance verification (-SkipAttestation)."
+        } else {
+            Write-Host "Verifying SLSA build provenance attestation..."
+            $BundlePath = Join-Path $TempDir "attestation.sigstore.json"
+            $DefaultBundleUrl = "${ExpectedPrefix}claude-plugins-v$RelVer.sigstore.json"
+            $TargetBundleUrl = $DefaultBundleUrl
+            if ($Manifest.attestation -and $Manifest.attestation.url) {
+                $CandidateBundleUrl = [string]$Manifest.attestation.url
+                if (-not $CandidateBundleUrl.StartsWith($ExpectedPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+                    throw "Untrusted attestation URL: $CandidateBundleUrl (expected prefix $ExpectedPrefix)"
+                }
+                $TargetBundleUrl = $CandidateBundleUrl
+            }
+
+            try {
+                Invoke-WebRequest -Uri $TargetBundleUrl -OutFile $BundlePath -UseBasicParsing
+            } catch {
+                if (Test-Path $BundlePath) { Remove-Item -Path $BundlePath -Force -ErrorAction SilentlyContinue }
+                $ApiUrl = "https://api.github.com/repos/$Repo/attestations/sha256:$ExpectedSha"
+                $Headers = @{
+                    "Accept" = "application/vnd.github+json"
+                    "User-Agent" = "agy-claude-plugins-installer"
+                }
+                $Token = if ($env:GITHUB_TOKEN) { $env:GITHUB_TOKEN } elseif ($env:GH_TOKEN) { $env:GH_TOKEN } else { $null }
+                if ($Token) {
+                    $Headers["Authorization"] = "Bearer $Token"
+                }
+                try {
+                    $ApiResp = Invoke-RestMethod -Uri $ApiUrl -Headers $Headers -UseBasicParsing
+                    if ($ApiResp -and $ApiResp.attestations) {
+                        $Lines = @()
+                        foreach ($item in $ApiResp.attestations) {
+                            if ($item.bundle) {
+                                $Lines += ($item.bundle | ConvertTo-Json -Depth 20 -Compress)
+                            }
+                        }
+                        if ($Lines.Count -gt 0) {
+                            Set-Content -Path $BundlePath -Value ($Lines -join "`n") -Encoding UTF8
+                        }
+                    }
+                } catch {
+                    # Handled below by verifier / fail-closed check
+                }
+            }
+
+            $SignerWorkflow = "$Repo/.github/workflows/release.yml"
+            $SourceRef = "refs/tags/v$RelVer"
+            $PredicateType = "https://slsa.dev/provenance/v1"
+            $Verified = $false
+
+            $GhCmd = Get-Command gh -ErrorAction SilentlyContinue
+            if ($GhCmd) {
+                $GhArgs = @("attestation", "verify", $ZipPath, "--repo", $Repo, "--signer-workflow", $SignerWorkflow, "--source-ref", $SourceRef, "--predicate-type", $PredicateType)
+                if (Test-Path $BundlePath) {
+                    $GhArgs += @("--bundle", $BundlePath)
+                }
+                & $GhCmd.Source @GhArgs
+                if ($LASTEXITCODE -ne 0) { throw "gh attestation verify failed." }
+                $Verified = $true
+            } elseif ((Get-Command cosign -ErrorAction SilentlyContinue) -and (Test-Path $BundlePath)) {
+                $CosignCmd = Get-Command cosign
+                $FirstBundlePath = Join-Path $TempDir "first-bundle.json"
+                & node -e "
+                    const fs = require('node:fs');
+                    const raw = fs.readFileSync(process.argv[1], 'utf8').trim();
+                    const bundle = raw.startsWith('[') ? JSON.parse(raw)[0] : JSON.parse(raw.split(/\r?\n/)[0]);
+                    fs.writeFileSync(process.argv[2], JSON.stringify(bundle));
+                " $BundlePath $FirstBundlePath
+                if ($LASTEXITCODE -ne 0) { throw "Failed to parse attestation bundle for cosign." }
+                & $CosignCmd.Source verify-blob-attestation --bundle $FirstBundlePath --new-bundle-format --type $PredicateType --certificate-oidc-issuer "https://token.actions.githubusercontent.com" --certificate-identity "https://github.com/$SignerWorkflow@$SourceRef" $ZipPath
+                if ($LASTEXITCODE -ne 0) { throw "cosign verify-blob-attestation failed." }
+                $Verified = $true
+            } else {
+                if (-not (Test-Path $BundlePath)) {
+                    throw "Could not download SLSA attestation bundle for $Repo v$RelVer. Install GitHub CLI (gh) or ensure the release includes claude-plugins-v$RelVer.sigstore.json."
+                }
+                if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
+                    throw "SLSA attestation verification requires gh, cosign, or npm (for sigstore fallback)."
+                }
+                $SlsaDir = Join-Path $TempDir "slsa-verify"
+                New-Item -ItemType Directory -Path $SlsaDir -Force | Out-Null
+                & npm --prefix $SlsaDir install --no-save --no-audit --no-fund --silent sigstore@5
+                if ($LASTEXITCODE -ne 0) { throw "Failed to install sigstore verifier." }
+                $TufCache = Join-Path $TempDir "tuf-cache"
+                $PrevNodePath = $env:NODE_PATH
+                $env:NODE_PATH = Join-Path $SlsaDir "node_modules"
+                try {
+                    $VerifyScript = @'
+const fs = require('node:fs');
+const path = require('node:path');
+const { verify } = require('sigstore');
+(async () => {
+  const raw = fs.readFileSync(process.argv[2], 'utf8').trim();
+  const expectedSha = process.argv[3].toLowerCase();
+  const repo = process.argv[4];
+  const sourceRef = process.argv[5];
+  const artifactName = process.argv[6];
+  const tufCachePath = process.argv[7];
+  const workflowPath = '.github/workflows/release.yml';
+  const identityUri = 'https://github.com/' + repo + '/' + workflowPath + '@' + sourceRef;
+  const escaped = identityUri.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  let bundles;
+  try {
+    const parsed = JSON.parse(raw);
+    bundles = Array.isArray(parsed) ? parsed : [parsed];
+  } catch {
+    bundles = raw.split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l));
+  }
+  const errs = [];
+  for (const bundle of bundles) {
+    try {
+      await verify(bundle, {
+        certificateIssuer: 'https://token.actions.githubusercontent.com',
+        certificateIdentityURI: '^' + escaped + '$',
+        tufCachePath,
+      });
+      const env = bundle && bundle.dsseEnvelope;
+      if (!env || env.payloadType !== 'application/vnd.in-toto+json') throw new Error('Missing in-toto DSSE envelope');
+      const stmt = JSON.parse(Buffer.from(env.payload, 'base64').toString('utf8'));
+      if (stmt._type !== 'https://in-toto.io/Statement/v1') throw new Error('Invalid statement _type');
+      if (stmt.predicateType !== 'https://slsa.dev/provenance/v1') throw new Error('Invalid predicateType');
+      const subjOk = Array.isArray(stmt.subject) && stmt.subject.some((s) =>
+        s && s.digest && String(s.digest.sha256 || '').toLowerCase() === expectedSha &&
+        (!s.name || path.posix.basename(String(s.name).replace(/\\/g, '/')) === artifactName)
+      );
+      if (!subjOk) throw new Error('Subject digest mismatch');
+      const wf = stmt.predicate && stmt.predicate.buildDefinition && stmt.predicate.buildDefinition.externalParameters && stmt.predicate.buildDefinition.externalParameters.workflow;
+      if (wf) {
+        if (String(wf.repository || '').toLowerCase() !== ('https://github.com/' + repo).toLowerCase()) throw new Error('Workflow repository mismatch');
+        if (wf.path !== workflowPath) throw new Error('Workflow path mismatch');
+        if (wf.ref !== sourceRef) throw new Error('Workflow ref mismatch');
+      }
+      process.exit(0);
+    } catch (e) {
+      errs.push(e && e.message ? e.message : String(e));
+    }
+  }
+  console.error('SLSA attestation verification failed: ' + errs.join(' | '));
+  process.exit(1);
+})().catch((e) => {
+  console.error(e && e.message ? e.message : String(e));
+  process.exit(1);
+});
+'@
+                    $VerifyScriptPath = Join-Path $TempDir "verify-slsa.cjs"
+                    Set-Content -Path $VerifyScriptPath -Value $VerifyScript -Encoding UTF8
+                    & node $VerifyScriptPath $BundlePath $ExpectedSha $Repo $SourceRef $Manifest.asset.name $TufCache
+                    if ($LASTEXITCODE -ne 0) { throw "Node sigstore SLSA verification failed." }
+                } finally {
+                    $env:NODE_PATH = $PrevNodePath
+                }
+                $Verified = $true
+            }
+
+            if (-not $Verified) {
+                throw "SLSA build provenance verification did not complete."
+            }
+            Write-Host "SLSA build provenance verified."
         }
 
         Expand-ZipArchive -ZipPath $ZipPath -DestDir $StagedDir

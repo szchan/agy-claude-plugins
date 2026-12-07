@@ -300,10 +300,92 @@ describe('shell-init wrapper syntax & dispatch', () => {
         platform: string;
         nodeVersion: string;
         marketplacesCount: number;
+        settingsFile: string;
+        settings: { autoCheckUpdates: boolean; autoUpdate: boolean; updateCheckIntervalHours: number };
       };
       expect(doc.platform).toBe(process.platform);
       expect(doc.nodeVersion).toBe(process.version);
       expect(doc.marketplacesCount).toBe(2);
+      expect(doc.settingsFile).toContain('settings.json');
+      expect(doc.settings.autoCheckUpdates).toBe(true);
+    } finally {
+      fs.rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it('supports config list/get/set/reset and self-update --check via CLI', async () => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-cpm-cli-cfg-'));
+    try {
+      const manager = new ClaudePluginManager({
+        dataDir,
+        agyBridge: new MockAgyBridge(),
+        selfUpdater: {
+          currentVersion: '0.1.0',
+          fetchImpl: async () =>
+            new Response(
+              JSON.stringify({
+                schemaVersion: 1,
+                name: 'claude-plugins',
+                version: '0.2.0',
+                tag: 'v0.2.0',
+                publishedAt: '2026-12-08T00:00:00.000Z',
+                minNodeVersion: '22.0.0',
+                releaseUrl: 'https://github.com/szchan/agy-claude-plugins/releases/tag/v0.2.0',
+                notes: 'CLI test release',
+                asset: {
+                  name: 'claude-plugins-v0.2.0.zip',
+                  url: 'https://github.com/szchan/agy-claude-plugins/releases/download/v0.2.0/claude-plugins-v0.2.0.zip',
+                  sha256: 'a'.repeat(64),
+                  size: 1024,
+                },
+              }),
+              { status: 200 }
+            ),
+        },
+      });
+
+      const listRes = await runCli(['config', 'list', '--json'], manager);
+      expect(listRes.exitCode).toBe(0);
+      const listed = JSON.parse(listRes.stdout) as {
+        settings: { autoCheckUpdates: boolean; autoUpdate: boolean; updateCheckIntervalHours: number };
+      };
+      expect(listed.settings.autoCheckUpdates).toBe(true);
+      expect(listed.settings.autoUpdate).toBe(true);
+      expect(listed.settings.updateCheckIntervalHours).toBe(6);
+
+      // Kebab-case and camelCase keys
+      expect((await runCli(['config', 'set', 'auto-check-updates', 'false'], manager)).exitCode).toBe(0);
+      expect((await runCli(['config', 'set', 'autoUpdate', 'off'], manager)).exitCode).toBe(0);
+      expect((await runCli(['config', 'set', 'update-check-interval-hours', '12'], manager)).exitCode).toBe(0);
+      expect((await runCli(['config', 'get', 'autoCheckUpdates'], manager)).stdout.trim()).toBe('false');
+      expect((await runCli(['config', 'get', 'autoUpdate'], manager)).stdout.trim()).toBe('false');
+      expect((await runCli(['config', 'get', 'updateCheckIntervalHours'], manager)).stdout.trim()).toBe('12');
+
+      // Invalid key / value errors
+      expect((await runCli(['config', 'set', 'unknownKey', 'true'], manager)).exitCode).toBe(1);
+      expect((await runCli(['config', 'set', 'autoUpdate', 'maybe'], manager)).exitCode).toBe(1);
+      expect((await runCli(['config', 'set', 'interval', '999'], manager)).exitCode).toBe(1);
+
+      // Reset
+      const resetRes = await runCli(['config', 'reset', '--json'], manager);
+      expect(resetRes.exitCode).toBe(0);
+      expect(JSON.parse(resetRes.stdout).settings).toEqual({
+        autoCheckUpdates: true,
+        autoUpdate: true,
+        updateCheckIntervalHours: 6,
+      });
+
+      // self-update --check --json
+      const checkRes = await runCli(['self-update', '--check', '--json'], manager);
+      expect(checkRes.exitCode).toBe(0);
+      const checked = JSON.parse(checkRes.stdout) as {
+        state: string;
+        latestVersion: string;
+        updateAvailable: boolean;
+      };
+      expect(checked.state).toBe('update_available');
+      expect(checked.latestVersion).toBe('0.2.0');
+      expect(checked.updateAvailable).toBe(true);
     } finally {
       fs.rmSync(dataDir, { recursive: true, force: true });
     }
