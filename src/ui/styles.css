@@ -691,7 +691,7 @@ body,
   background: var(--bg-secondary);
   border: 1px solid var(--border-primary);
   border-radius: 8px;
-  padding: 10px 64px 10px 12px;
+  padding: 10px 84px 10px 12px;
   overflow-x: auto;
   white-space: pre-wrap;
   word-break: break-all;

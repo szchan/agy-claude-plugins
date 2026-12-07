@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useApp, useHostStyles } from '@modelcontextprotocol/ext-apps/react';
 import type {
+  CompatIssue,
   CompatReport,
   EnrichedPluginView,
   InstalledPluginSummary,
   MarketplaceConfig,
 } from '../core/types';
+import { useI18n } from './i18n/useI18n';
 
 type InstalledSummary = InstalledPluginSummary;
 
@@ -64,7 +66,11 @@ type CliOsTab = 'maclinux' | 'windows' | 'fish';
 
 const INSTALLED_TAB = '__installed__';
 
-function extractStructured<T>(result: unknown): T {
+function extractStructured<T>(
+  result: unknown,
+  fallbackError = 'Operation failed',
+  emptyResponseError = 'Unexpected empty response from MCP server.'
+): T {
   const res = result as {
     isError?: boolean;
     structuredContent?: T & { error?: string };
@@ -74,13 +80,13 @@ function extractStructured<T>(result: unknown): T {
     const msg =
       res.structuredContent?.error ||
       res.content?.[0]?.text ||
-      'Operation failed';
+      fallbackError;
     throw new Error(msg);
   }
   if (res?.structuredContent) {
     return res.structuredContent;
   }
-  throw new Error('Unexpected empty response from MCP server.');
+  throw new Error(emptyResponseError);
 }
 
 function compatBadgeClass(level?: CompatReport['level']): string {
@@ -188,14 +194,72 @@ export function App() {
   });
 
   useHostStyles(app, app?.getHostContext());
+  const { locale, t, tRich } = useI18n(app);
+
+  const getMarketplaceLabel = useCallback(
+    (mp: MarketplaceConfig): string => {
+      if (mp.builtin && mp.id === 'claude-plugins-official' && mp.displayName === 'Claude Official') {
+        return t('marketplace.builtin.official');
+      }
+      if (
+        mp.builtin &&
+        mp.id === 'claude-plugins-community' &&
+        mp.displayName === 'Claude Community'
+      ) {
+        return t('marketplace.builtin.community');
+      }
+      return mp.displayName;
+    },
+    [t]
+  );
+
+  const compatLevelLabel = useCallback(
+    (level: CompatReport['level']): string => {
+      switch (level) {
+        case 'native':
+          return t('compat.level.native');
+        case 'adapted':
+          return t('compat.level.adapted');
+        case 'partial':
+          return t('compat.level.partial');
+        case 'unsupported':
+          return t('compat.level.unsupported');
+      }
+    },
+    [t]
+  );
+
+  const compatComponentLabel = useCallback(
+    (component: CompatIssue['component']): string => {
+      switch (component) {
+        case 'manifest':
+          return t('compat.component.manifest');
+        case 'skills':
+          return t('compat.component.skills');
+        case 'commands':
+          return t('compat.component.commands');
+        case 'agents':
+          return t('compat.component.agents');
+        case 'mcp':
+          return t('compat.component.mcp');
+        case 'hooks':
+          return t('compat.component.hooks');
+        case 'lsp':
+          return t('compat.component.lsp');
+        case 'collision':
+          return t('compat.component.collision');
+      }
+    },
+    [t]
+  );
 
   const callTool = useCallback(
     async <T,>(name: string, args: Record<string, unknown> = {}): Promise<T> => {
-      if (!app) throw new Error('App is not connected to host.');
+      if (!app) throw new Error(t('app.notConnected'));
       const res = await app.callServerTool({ name, arguments: args });
-      return extractStructured<T>(res);
+      return extractStructured<T>(res, t('error.operationFailed'), t('error.emptyResponse'));
     },
-    [app]
+    [app, t]
   );
 
   const loadState = useCallback(async () => {
@@ -393,7 +457,7 @@ export function App() {
       setAddCustomId('');
       setActiveTab(data.marketplace.id);
       await loadCatalog(data.marketplace.id, false);
-      showToast(`Added marketplace "${data.marketplace.displayName}"`);
+      showToast(t('toast.marketplaceAdded', { name: getMarketplaceLabel(data.marketplace) }));
     } catch (err) {
       setAddError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -417,7 +481,7 @@ export function App() {
       if (activeTab === mp.id) {
         setActiveTab(data.marketplaces[0]?.id || INSTALLED_TAB);
       }
-      showToast(`Removed marketplace "${mp.displayName}"`);
+      showToast(t('toast.marketplaceRemoved', { name: getMarketplaceLabel(mp) }));
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), true);
     }
@@ -465,7 +529,7 @@ export function App() {
         autoPrefixOnCollision: installAutoPrefix,
       });
       setInstalled(data.installed);
-      showToast(`Installed "${data.result.installedName}"`);
+      showToast(t('toast.pluginInstalled', { name: data.result.installedName }));
       setInstallTarget(null);
       setInspectData(null);
     } catch (err) {
@@ -539,7 +603,7 @@ export function App() {
       let data: InspectResponse;
       if (addPluginMode === 'marketplace') {
         const raw = addPluginInput.trim();
-        if (!raw) throw new Error('Enter a plugin name or <plugin>@<marketplace>.');
+        if (!raw) throw new Error(t('addPlugin.validationMarketplaceRequired'));
         data = await callTool<InspectResponse>('ui_inspect_plugin', {
           pluginName: raw,
           marketplaceId: parsedAtMarketplace?.marketplaceId || addPluginMarketplaceId,
@@ -548,7 +612,7 @@ export function App() {
         });
       } else {
         const src = addPluginSource.trim();
-        if (!src) throw new Error('Enter a GitHub repo, Git URL, or local directory.');
+        if (!src) throw new Error(t('addPlugin.validationDirectRequired'));
         data = await callTool<InspectResponse>('ui_inspect_plugin', {
           source: src,
           ref: addPluginRef.trim() || undefined,
@@ -602,7 +666,7 @@ export function App() {
       }>('ui_install_plugin', args);
 
       setInstalled(data.installed);
-      showToast(`Installed "${data.result.installedName}"`);
+      showToast(t('toast.pluginInstalled', { name: data.result.installedName }));
       setShowAddPluginModal(false);
       setAddPluginInspectData(null);
       if (data.result.marketplaceId === DIRECT_MARKETPLACE_ID) {
@@ -623,7 +687,9 @@ export function App() {
         name: installedName,
       });
       setInstalled(data.installed);
-      showToast(`${nextEnabled ? 'Enabled' : 'Disabled'} "${installedName}"`);
+      showToast(
+        t(nextEnabled ? 'toast.pluginEnabled' : 'toast.pluginDisabled', { name: installedName })
+      );
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -639,7 +705,7 @@ export function App() {
         { name: installedName }
       );
       setInstalled(data.installed);
-      showToast(`Uninstalled "${installedName}"`);
+      showToast(t('toast.pluginUninstalled', { name: installedName }));
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -683,7 +749,7 @@ export function App() {
         setCopiedKey((prev) => (prev === key ? null : prev));
       }, 1800);
     } catch {
-      showToast('Could not copy automatically — please select and copy the text.', true);
+      showToast(t('toast.copyFailed'), true);
     }
   };
 
@@ -701,37 +767,43 @@ export function App() {
   ) => (
     <>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-        <span>Compatibility:</span>
-        <span className={compatBadgeClass(data.report.level)}>{data.report.level}</span>
+        <span>{t('compat.label')}</span>
+        <span className={compatBadgeClass(data.report.level)}>
+          {compatLevelLabel(data.report.level)}
+        </span>
       </div>
 
       <div className="components-grid">
         <div className="component-stat">
-          <strong>Skills &amp; Commands</strong>
-          {data.report.components.skills.length} skills,{' '}
-          {data.report.components.commands.length} commands
+          <strong>{t('compat.skillsCommandsTitle')}</strong>
+          {t('compat.skillsCommandsValue', {
+            skills: data.report.components.skills.length,
+            commands: data.report.components.commands.length,
+          })}
         </div>
         <div className="component-stat">
-          <strong>MCP Servers</strong>
+          <strong>{t('compat.mcpServersTitle')}</strong>
           {data.report.components.mcpServers.length > 0
             ? data.report.components.mcpServers.join(', ')
-            : 'None'}
+            : t('compat.none')}
         </div>
         <div className="component-stat">
-          <strong>Subagents &amp; Rules</strong>
-          {data.report.components.agents.length} agents,{' '}
-          {data.report.components.rules.length} rules
+          <strong>{t('compat.subagentsRulesTitle')}</strong>
+          {t('compat.subagentsRulesValue', {
+            agents: data.report.components.agents.length,
+            rules: data.report.components.rules.length,
+          })}
         </div>
         <div className="component-stat">
-          <strong>Hooks &amp; LSP</strong>
-          {data.report.components.hasHooks ? 'Has hooks' : 'No hooks'}
-          {data.report.components.hasLsp ? ' • Has LSP (unsupported)' : ''}
+          <strong>{t('compat.hooksLspTitle')}</strong>
+          {data.report.components.hasHooks ? t('compat.hasHooks') : t('compat.noHooks')}
+          {data.report.components.hasLsp ? t('compat.hasLspUnsupported') : ''}
         </div>
       </div>
 
       {data.report.variablesNeeded && data.report.variablesNeeded.length > 0 && (
         <div className="vars-box">
-          <strong>Required MCP Environment Variables</strong>
+          <strong>{t('compat.requiredEnvVars')}</strong>
           <ul>
             {data.report.variablesNeeded.map((v, idx) => (
               <li key={`${v.server}-${v.name}-${idx}`}>
@@ -746,14 +818,14 @@ export function App() {
         <ul className="issue-list">
           {data.report.issues.map((issue, idx) => (
             <li key={idx} className={`issue-item issue-${issue.severity}`}>
-              <strong>[{issue.component}]</strong> {issue.message}
+              <strong>[{compatComponentLabel(issue.component)}]</strong> {issue.message}
             </li>
           ))}
         </ul>
       )}
 
       <div className="form-field">
-        <label>Antigravity Install Name</label>
+        <label>{t('compat.installNameLabel')}</label>
         <input
           className="form-input"
           value={nameValue}
@@ -767,7 +839,7 @@ export function App() {
           checked={autoPrefixValue}
           onChange={(e) => onAutoPrefixChange(e.target.checked)}
         />
-        <span>Auto-prefix with &quot;cc-&quot; on name collision</span>
+        <span>{t('compat.autoPrefixLabel')}</span>
       </label>
     </>
   );
@@ -775,7 +847,7 @@ export function App() {
   if (connectError) {
     return (
       <div className="state-box">
-        <strong>Failed to connect to Antigravity host</strong>
+        <strong>{t('app.connectFailed')}</strong>
         <span>{connectError.message}</span>
       </div>
     );
@@ -785,7 +857,7 @@ export function App() {
     return (
       <div className="state-box">
         <div className="spinner" />
-        <span>Connecting to Claude Plugins server...</span>
+        <span>{t('app.connecting')}</span>
       </div>
     );
   }
@@ -797,10 +869,8 @@ export function App() {
         <div className="header-title-group">
           <div className="brand-icon">C</div>
           <div>
-            <h1>Claude Plugins</h1>
-            <p className="header-subtitle">
-              Browse Claude Code official, community, and custom marketplaces in Antigravity
-            </p>
+            <h1>{t('app.title')}</h1>
+            <p className="header-subtitle">{t('app.subtitle')}</p>
           </div>
         </div>
         <div className="header-actions">
@@ -810,39 +880,40 @@ export function App() {
               onClick={() => loadCatalog(activeTab, true)}
               disabled={catalogLoading}
             >
-              {catalogLoading ? 'Refreshing...' : 'Refresh'}
+              {catalogLoading ? t('action.refreshing') : t('action.refresh')}
             </button>
           )}
           <button className="btn" onClick={handleOpenCliSetup}>
-            CLI Setup
+            {t('action.cliSetup')}
           </button>
           <button className="btn" onClick={() => setShowAddModal(true)}>
-            + Add Marketplace
+            {t('action.addMarketplace')}
           </button>
           <button className="btn btn-primary" onClick={() => handleOpenAddPluginModal('marketplace')}>
-            + Add Plugin
+            {t('action.addPlugin')}
           </button>
         </div>
       </header>
 
       {/* Marketplace Switcher Tabs */}
-      <nav className="tabs-bar" aria-label="Marketplaces">
+      <nav className="tabs-bar" aria-label={t('tabs.ariaLabel')}>
         {marketplaces.map((mp) => {
           const count = catalogs[mp.id]?.plugins.length;
+          const label = getMarketplaceLabel(mp);
           return (
             <button
               key={mp.id}
               className={`tab-btn ${activeTab === mp.id ? 'active' : ''}`}
               onClick={() => setActiveTab(mp.id)}
-              title={`${mp.displayName} (${mp.source})`}
+              title={`${label} (${mp.source})`}
             >
-              <span>{mp.displayName}</span>
+              <span>{label}</span>
               {typeof count === 'number' && <span className="tab-badge">{count}</span>}
               {!mp.builtin && (
                 <span
                   className="tab-remove"
                   role="button"
-                  title="Remove custom marketplace"
+                  title={t('tabs.removeMarketplaceTitle')}
                   onClick={(e) => handleRemoveMarketplace(mp, e)}
                 >
                   ×
@@ -859,7 +930,7 @@ export function App() {
             loadState().catch(() => {});
           }}
         >
-          <span>Installed</span>
+          <span>{t('tabs.installed')}</span>
           <span className="tab-badge">{installed.length}</span>
         </button>
       </nav>
@@ -871,8 +942,10 @@ export function App() {
           type="search"
           placeholder={
             activeTab === INSTALLED_TAB
-              ? 'Filter installed Claude plugins...'
-              : `Search plugins in ${activeMarketplace?.displayName || activeTab}...`
+              ? t('toolbar.filterInstalledPlaceholder')
+              : t('toolbar.searchPluginsPlaceholder', {
+                  name: activeMarketplace ? getMarketplaceLabel(activeMarketplace) : activeTab,
+                })
           }
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
@@ -882,7 +955,9 @@ export function App() {
             <span className="marketplace-source-pill">{activeMarketplace.source}</span>
             {activeCatalog?.fetchedAt && (
               <span>
-                Updated {new Date(activeCatalog.fetchedAt).toLocaleTimeString()}
+                {t('toolbar.updatedAt', {
+                  time: new Date(activeCatalog.fetchedAt).toLocaleTimeString(locale),
+                })}
               </span>
             )}
           </div>
@@ -896,7 +971,7 @@ export function App() {
             className={`chip ${selectedCategory === 'all' ? 'active' : ''}`}
             onClick={() => setSelectedCategory('all')}
           >
-            All ({activeCatalog.plugins.length})
+            {t('category.all', { count: activeCatalog.plugins.length })}
           </button>
           {activeCatalog.categories.map((cat) => (
             <button
@@ -915,15 +990,13 @@ export function App() {
         {activeTab === INSTALLED_TAB ? (
           filteredInstalled.length === 0 ? (
             <div className="state-box">
-              <strong>No Claude plugins installed yet</strong>
-              <span>
-                Switch to a marketplace tab or use + Add Plugin to install from a marketplace, Git repo, or local directory.
-              </span>
+              <strong>{t('empty.installedTitle')}</strong>
+              <span>{t('empty.installedDesc')}</span>
               <button
                 className="btn btn-primary"
                 onClick={() => handleOpenAddPluginModal('marketplace')}
               >
-                + Add Plugin
+                {t('action.addPlugin')}
               </button>
             </div>
           ) : (
@@ -946,35 +1019,40 @@ export function App() {
                             item.enabled ? 'badge badge-success' : 'badge badge-neutral'
                           }
                         >
-                          {item.enabled ? 'Enabled' : 'Disabled'}
+                          {item.enabled ? t('status.enabled') : t('status.disabled')}
                         </span>
                       </div>
                       <p className="plugin-desc">
-                        {isDirect ? (
-                          <>
-                            Direct source: <code>{item.sourceLabel || item.originalName}</code>
-                          </>
-                        ) : (
-                          <>
-                            From <code>{item.originalName}@{item.marketplaceId}</code>
-                          </>
-                        )}
+                        {isDirect
+                          ? tRich('plugin.directSource', {
+                              source: <code>{item.sourceLabel || item.originalName}</code>,
+                            })
+                          : tRich('plugin.fromMarketplace', {
+                              source: (
+                                <code>{`${item.originalName}@${item.marketplaceId}`}</code>
+                              ),
+                            })}
                       </p>
                       <div className="plugin-meta-row">
-                        {isDirect && <span className="badge badge-info">Direct</span>}
+                        {isDirect && <span className="badge badge-info">{t('status.direct')}</span>}
                         {item.compatLevel && (
                           <span className={compatBadgeClass(item.compatLevel)}>
-                            {item.compatLevel}
+                            {compatLevelLabel(item.compatLevel)}
                           </span>
                         )}
                       </div>
                     </div>
                     <div className="plugin-card-footer">
                       <span className="plugin-author">
-                        Installed {new Date(item.installedAt).toLocaleDateString()}
+                        {t('plugin.installedDate', {
+                          date: new Date(item.installedAt).toLocaleDateString(locale),
+                        })}
                       </span>
                       <div className="plugin-actions">
-                        <label className="toggle" title={item.enabled ? 'Disable' : 'Enable'}>
+                        <label
+                          className="toggle"
+                          title={item.enabled ? t('action.disable') : t('action.enable')}
+                        >
                           <input
                             type="checkbox"
                             checked={item.enabled}
@@ -990,7 +1068,7 @@ export function App() {
                           disabled={isBusy}
                           onClick={() => handleUninstallPlugin(item.installedName)}
                         >
-                          Uninstall
+                          {t('action.uninstall')}
                         </button>
                       </div>
                     </div>
@@ -1002,20 +1080,24 @@ export function App() {
         ) : catalogLoading && !activeCatalog ? (
           <div className="state-box">
             <div className="spinner" />
-            <span>Loading {activeMarketplace?.displayName || activeTab} catalog...</span>
+            <span>
+              {t('catalog.loading', {
+                name: activeMarketplace ? getMarketplaceLabel(activeMarketplace) : activeTab,
+              })}
+            </span>
           </div>
         ) : catalogError && !activeCatalog ? (
           <div className="state-box">
-            <strong>Could not load marketplace catalog</strong>
+            <strong>{t('catalog.loadErrorTitle')}</strong>
             <span>{catalogError}</span>
             <button className="btn" onClick={() => loadCatalog(activeTab, true)}>
-              Retry
+              {t('action.retry')}
             </button>
           </div>
         ) : displayedPlugins.length === 0 ? (
           <div className="state-box">
-            <strong>No matching plugins found</strong>
-            <span>Try clearing your search or selecting a different category.</span>
+            <strong>{t('empty.noMatchesTitle')}</strong>
+            <span>{t('empty.noMatchesDesc')}</span>
           </div>
         ) : (
           <>
@@ -1044,20 +1126,20 @@ export function App() {
                             plugin.enabled ? 'badge badge-success' : 'badge badge-neutral'
                           }
                         >
-                          {plugin.enabled ? 'Enabled' : 'Disabled'}
+                          {plugin.enabled ? t('status.enabled') : t('status.disabled')}
                         </span>
                       ) : plugin.hasCollision ? (
                         <span
                           className="badge badge-warning"
-                          title="A plugin with this name already exists in Antigravity; will install as cc-prefixed"
+                          title={t('status.nameExistsTitle')}
                         >
-                          Name Exists
+                          {t('status.nameExists')}
                         </span>
                       ) : null}
                     </div>
 
                     <p className="plugin-desc">
-                      {plugin.description || 'No description provided.'}
+                      {plugin.description || t('plugin.noDescription')}
                     </p>
 
                     <div className="plugin-meta-row">
@@ -1068,7 +1150,7 @@ export function App() {
                         plugin.installedName &&
                         plugin.installedName !== plugin.name && (
                           <span className="badge badge-info">
-                            as {plugin.installedName}
+                            {t('plugin.installedAs', { name: plugin.installedName })}
                           </span>
                         )}
                     </div>
@@ -1076,23 +1158,27 @@ export function App() {
 
                   <div className="plugin-card-footer">
                     <span className="plugin-author">
-                      {plugin.author ? `by ${plugin.author}` : plugin.name}
+                      {plugin.author ? t('plugin.byAuthor', { author: plugin.author }) : plugin.name}
                     </span>
                     <div className="plugin-actions">
                       {plugin.homepage && (
                         <button
                           className="btn btn-sm btn-ghost"
                           onClick={() => handleOpenLink(plugin.homepage)}
-                          title="Open homepage"
+                          title={t('action.openHomepage')}
                         >
-                          Docs ↗
+                          {t('action.docs')}
                         </button>
                       )}
                       {plugin.installed ? (
                         <>
                           <label
                             className="toggle"
-                            title={plugin.enabled ? 'Disable plugin' : 'Enable plugin'}
+                            title={
+                              plugin.enabled
+                                ? t('action.disablePlugin')
+                                : t('action.enablePlugin')
+                            }
                           >
                             <input
                               type="checkbox"
@@ -1109,7 +1195,7 @@ export function App() {
                             disabled={isBusy}
                             onClick={() => handleUninstallPlugin(targetInstalledName)}
                           >
-                            Uninstall
+                            {t('action.uninstall')}
                           </button>
                         </>
                       ) : (
@@ -1117,7 +1203,7 @@ export function App() {
                           className="btn btn-sm btn-primary"
                           onClick={() => handleOpenInstallModal(plugin)}
                         >
-                          Install
+                          {t('action.install')}
                         </button>
                       )}
                     </div>
@@ -1132,8 +1218,10 @@ export function App() {
                   className="btn"
                   onClick={() => setVisibleCount((c) => c + 60)}
                 >
-                  Show more ({Math.min(visibleCount, displayedPlugins.length)} of{' '}
-                  {displayedPlugins.length})
+                  {t('action.showMore', {
+                    shown: Math.min(visibleCount, displayedPlugins.length),
+                    total: displayedPlugins.length,
+                  })}
                 </button>
               </div>
             )}
@@ -1145,16 +1233,14 @@ export function App() {
       {showAddModal && (
         <div className="modal-backdrop" onClick={() => !addBusy && setShowAddModal(false)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h2>Add Claude Marketplace</h2>
-            <p className="modal-sub">
-              Add any repository containing <code>.claude-plugin/marketplace.json</code>.
-            </p>
+            <h2>{t('addMarketplace.title')}</h2>
+            <p className="modal-sub">{tRich('addMarketplace.subtitle')}</p>
             <form onSubmit={handleAddMarketplace}>
               <div className="form-field">
-                <label>Source (GitHub owner/repo, URL, or local directory)</label>
+                <label>{t('addMarketplace.sourceLabel')}</label>
                 <input
                   className="form-input"
-                  placeholder="e.g. anthropics/skills or https://github.com/org/claude-marketplace"
+                  placeholder={t('addMarketplace.sourcePlaceholder')}
                   value={addSource}
                   onChange={(e) => setAddSource(e.target.value)}
                   required
@@ -1162,10 +1248,10 @@ export function App() {
                 />
               </div>
               <div className="form-field">
-                <label>Custom ID (optional, defaults to marketplace.json name)</label>
+                <label>{t('addMarketplace.customIdLabel')}</label>
                 <input
                   className="form-input"
-                  placeholder="e.g. my-team-plugins"
+                  placeholder={t('addMarketplace.customIdPlaceholder')}
                   value={addCustomId}
                   onChange={(e) => setAddCustomId(e.target.value)}
                 />
@@ -1178,14 +1264,14 @@ export function App() {
                   disabled={addBusy}
                   onClick={() => setShowAddModal(false)}
                 >
-                  Cancel
+                  {t('action.cancel')}
                 </button>
                 <button
                   type="submit"
                   className="btn btn-primary"
                   disabled={addBusy || !addSource.trim()}
                 >
-                  {addBusy ? 'Validating...' : 'Add Marketplace'}
+                  {addBusy ? t('addMarketplace.submitting') : t('addMarketplace.submit')}
                 </button>
               </div>
             </form>
@@ -1202,12 +1288,10 @@ export function App() {
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             {addPluginStep === 'form' ? (
               <>
-                <h2>Add Claude Plugin</h2>
-                <p className="modal-sub">
-                  Install a plugin from any registered marketplace or directly from a Git repo or local directory.
-                </p>
+                <h2>{t('addPlugin.title')}</h2>
+                <p className="modal-sub">{t('addPlugin.subtitle')}</p>
 
-                <div className="os-tabs" role="tablist" aria-label="Install Source">
+                <div className="os-tabs" role="tablist" aria-label={t('addPlugin.sourceTabsAriaLabel')}>
                   <button
                     type="button"
                     className={`tab-btn ${addPluginMode === 'marketplace' ? 'active' : ''}`}
@@ -1216,7 +1300,7 @@ export function App() {
                       setAddPluginError(null);
                     }}
                   >
-                    From Marketplace
+                    {t('addPlugin.tabMarketplace')}
                   </button>
                   <button
                     type="button"
@@ -1226,7 +1310,7 @@ export function App() {
                       setAddPluginError(null);
                     }}
                   >
-                    Direct Source (Git / Local)
+                    {t('addPlugin.tabDirect')}
                   </button>
                 </div>
 
@@ -1234,11 +1318,11 @@ export function App() {
                   {addPluginMode === 'marketplace' ? (
                     <>
                       <div className="form-field">
-                        <label>Plugin name or &lt;plugin&gt;@&lt;marketplace&gt;</label>
+                        <label>{t('addPlugin.nameInputLabel')}</label>
                         <div className="input-with-action">
                           <input
                             className="form-input"
-                            placeholder="e.g. code-review or code-review@claude-plugins-official"
+                            placeholder={t('addPlugin.nameInputPlaceholder')}
                             value={addPluginInput}
                             onChange={(e) => {
                               setAddPluginInput(e.target.value);
@@ -1253,12 +1337,10 @@ export function App() {
                             disabled={quickSearchLoading}
                             onClick={handleQuickSearchPlugins}
                           >
-                            {quickSearchLoading ? 'Searching...' : 'Search All'}
+                            {quickSearchLoading ? t('addPlugin.searching') : t('addPlugin.searchAll')}
                           </button>
                         </div>
-                        <p className="form-hint">
-                          Type a keyword and click Search All to find plugins across all marketplaces.
-                        </p>
+                        <p className="form-hint">{t('addPlugin.searchHint')}</p>
                       </div>
 
                       {quickSearchError && (
@@ -1268,10 +1350,14 @@ export function App() {
                       )}
 
                       {(quickSearchResults || localAddPluginSuggestions.length > 0) && (
-                        <div className="quick-results" role="listbox" aria-label="Plugin suggestions">
+                        <div
+                          className="quick-results"
+                          role="listbox"
+                          aria-label={t('addPlugin.suggestionsAriaLabel')}
+                        >
                           {quickSearchResults && quickSearchResults.length === 0 ? (
                             <div style={{ padding: '10px 12px', fontSize: 12, color: 'var(--text-secondary)' }}>
-                              No matching plugins found across registered marketplaces.
+                              {t('addPlugin.noSearchResults')}
                             </div>
                           ) : (
                             <>
@@ -1284,7 +1370,10 @@ export function App() {
                                     borderBottom: '1px solid var(--border-secondary)',
                                   }}
                                 >
-                                  Showing top {quickSearchResults.length} of {quickSearchTotal} results
+                                  {t('addPlugin.showingTopResults', {
+                                    shown: quickSearchResults.length,
+                                    total: quickSearchTotal,
+                                  })}
                                 </div>
                               )}
                               {(quickSearchResults || localAddPluginSuggestions).map((p) => (
@@ -1302,7 +1391,9 @@ export function App() {
                                       </span>
                                     </span>
                                     {p.installed && (
-                                      <span className="badge badge-success">Installed</span>
+                                      <span className="badge badge-success">
+                                        {t('status.installed')}
+                                      </span>
                                     )}
                                   </div>
                                   {p.description && (
@@ -1316,7 +1407,7 @@ export function App() {
                       )}
 
                       <div className="form-field">
-                        <label>Marketplace</label>
+                        <label>{t('addPlugin.marketplaceLabel')}</label>
                         <select
                           className="form-input"
                           value={parsedAtMarketplace?.marketplaceId || addPluginMarketplaceId}
@@ -1330,7 +1421,7 @@ export function App() {
                         >
                           {marketplaces.map((mp) => (
                             <option key={mp.id} value={mp.id}>
-                              {mp.displayName} ({mp.id})
+                              {getMarketplaceLabel(mp)} ({mp.id})
                             </option>
                           ))}
                           {parsedAtMarketplace &&
@@ -1344,7 +1435,9 @@ export function App() {
                         </select>
                         {parsedAtMarketplace && (
                           <p className="form-hint">
-                            Using marketplace <code>{parsedAtMarketplace.marketplaceId}</code> from input.
+                            {tRich('addPlugin.usingMarketplaceHint', {
+                              id: <code>{parsedAtMarketplace.marketplaceId}</code>,
+                            })}
                           </p>
                         )}
                       </div>
@@ -1352,10 +1445,10 @@ export function App() {
                   ) : (
                     <>
                       <div className="form-field">
-                        <label>Source (GitHub owner/repo, GitHub URL, Git URL, or local directory)</label>
+                        <label>{t('addPlugin.directSourceLabel')}</label>
                         <input
                           className="form-input"
-                          placeholder="e.g. owner/my-claude-plugin, https://github.com/org/repo, or ~/plugins/my-plugin"
+                          placeholder={t('addPlugin.directSourcePlaceholder')}
                           value={addPluginSource}
                           onChange={(e) => setAddPluginSource(e.target.value)}
                           required
@@ -1365,19 +1458,19 @@ export function App() {
 
                       <div className="form-row">
                         <div className="form-field">
-                          <label>Branch / Tag / Commit SHA (optional)</label>
+                          <label>{t('addPlugin.refLabel')}</label>
                           <input
                             className="form-input"
-                            placeholder="e.g. main or v1.2.0"
+                            placeholder={t('addPlugin.refPlaceholder')}
                             value={addPluginRef}
                             onChange={(e) => setAddPluginRef(e.target.value)}
                           />
                         </div>
                         <div className="form-field">
-                          <label>Subdirectory Path (optional)</label>
+                          <label>{t('addPlugin.subpathLabel')}</label>
                           <input
                             className="form-input"
-                            placeholder="e.g. plugins/my-plugin"
+                            placeholder={t('addPlugin.subpathPlaceholder')}
                             value={addPluginSubpath}
                             onChange={(e) => setAddPluginSubpath(e.target.value)}
                           />
@@ -1387,10 +1480,10 @@ export function App() {
                   )}
 
                   <div className="form-field">
-                    <label>Custom Install Name (optional)</label>
+                    <label>{t('addPlugin.customNameLabel')}</label>
                     <input
                       className="form-input"
-                      placeholder="Leave blank to use plugin manifest name"
+                      placeholder={t('addPlugin.customNamePlaceholder')}
                       value={addPluginTargetName}
                       onChange={(e) => setAddPluginTargetName(e.target.value)}
                     />
@@ -1402,7 +1495,7 @@ export function App() {
                       checked={addPluginAutoPrefix}
                       onChange={(e) => setAddPluginAutoPrefix(e.target.checked)}
                     />
-                    <span>Auto-prefix with &quot;cc-&quot; if a plugin with this name already exists</span>
+                    <span>{t('addPlugin.autoPrefixLabel')}</span>
                   </label>
 
                   {addPluginError && (
@@ -1416,7 +1509,7 @@ export function App() {
                       disabled={addPluginBusy}
                       onClick={() => setShowAddPluginModal(false)}
                     >
-                      Cancel
+                      {t('action.cancel')}
                     </button>
                     <button
                       type="submit"
@@ -1428,7 +1521,7 @@ export function App() {
                           : !addPluginSource.trim())
                       }
                     >
-                      {addPluginBusy ? 'Inspecting...' : 'Inspect & Preview'}
+                      {addPluginBusy ? t('addPlugin.inspecting') : t('addPlugin.inspectAndPreview')}
                     </button>
                   </div>
                 </form>
@@ -1436,14 +1529,19 @@ export function App() {
             ) : addPluginInspectData ? (
               <>
                 <h2>
-                  Install {addPluginInspectData.plugin.displayName || addPluginInspectData.plugin.name}
+                  {t('install.title', {
+                    name: addPluginInspectData.plugin.displayName || addPluginInspectData.plugin.name,
+                  })}
                 </h2>
                 <p className="modal-sub">
-                  Source:{' '}
-                  <code>
-                    {addPluginInspectData.sourceLabel ||
-                      `${addPluginInspectData.plugin.name}@${addPluginInspectData.marketplaceId}`}
-                  </code>
+                  {tRich('install.sourceLabel', {
+                    source: (
+                      <code>
+                        {addPluginInspectData.sourceLabel ||
+                          `${addPluginInspectData.plugin.name}@${addPluginInspectData.marketplaceId}`}
+                      </code>
+                    ),
+                  })}
                 </p>
 
                 {renderCompatReport(
@@ -1474,7 +1572,7 @@ export function App() {
                       setAddPluginError(null);
                     }}
                   >
-                    ← Back
+                    {t('action.back')}
                   </button>
                   <button
                     type="button"
@@ -1482,7 +1580,7 @@ export function App() {
                     disabled={addPluginBusy}
                     onClick={() => setShowAddPluginModal(false)}
                   >
-                    Cancel
+                    {t('action.cancel')}
                   </button>
                   <button
                     type="button"
@@ -1490,7 +1588,7 @@ export function App() {
                     disabled={addPluginBusy}
                     onClick={handleConfirmAddPlugin}
                   >
-                    {addPluginBusy ? 'Installing...' : 'Install Plugin'}
+                    {addPluginBusy ? t('action.installing') : t('action.installPlugin')}
                   </button>
                 </div>
               </>
@@ -1506,15 +1604,19 @@ export function App() {
           onClick={() => !installing && setInstallTarget(null)}
         >
           <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h2>Install {installTarget.displayName || installTarget.name}</h2>
+            <h2>
+              {t('install.title', { name: installTarget.displayName || installTarget.name })}
+            </h2>
             <p className="modal-sub">
-              Source: <code>{installTarget.name}@{installTarget.marketplaceId}</code>
+              {tRich('install.sourceLabel', {
+                source: <code>{`${installTarget.name}@${installTarget.marketplaceId}`}</code>,
+              })}
             </p>
 
             {inspectLoading ? (
               <div className="state-box" style={{ padding: '24px 0' }}>
                 <div className="spinner" />
-                <span>Downloading & inspecting plugin compatibility...</span>
+                <span>{t('install.loading')}</span>
               </div>
             ) : inspectError ? (
               <div className="issue-item issue-error">{inspectError}</div>
@@ -1540,14 +1642,14 @@ export function App() {
                 disabled={installing}
                 onClick={() => setInstallTarget(null)}
               >
-                Cancel
+                {t('action.cancel')}
               </button>
               <button
                 className="btn btn-primary"
                 disabled={installing || inspectLoading || Boolean(inspectError)}
                 onClick={handleConfirmInstall}
               >
-                {installing ? 'Installing...' : 'Install Plugin'}
+                {installing ? t('action.installing') : t('action.installPlugin')}
               </button>
             </div>
           </div>
@@ -1558,39 +1660,35 @@ export function App() {
       {showCliModal && (
         <div className="modal-backdrop" onClick={() => setShowCliModal(false)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h2>Terminal CLI & Shell Integration</h2>
-            <p className="modal-sub">
-              Use standalone <code>agy-cpm</code> or enable the optional shell shim for native{' '}
-              <code>agy plugin marketplace add</code> and{' '}
-              <code>agy plugin install &lt;plugin&gt;@&lt;marketplace&gt;</code> commands.
-            </p>
+            <h2>{t('cliSetup.title')}</h2>
+            <p className="modal-sub">{tRich('cliSetup.subtitle')}</p>
             {cliSetup ? (
               <>
-                <div className="os-tabs" role="tablist" aria-label="Operating System">
+                <div className="os-tabs" role="tablist" aria-label={t('cliSetup.osTabsAriaLabel')}>
                   <button
                     className={`tab-btn ${cliOsTab === 'maclinux' ? 'active' : ''}`}
                     onClick={() => setCliOsTab('maclinux')}
                   >
-                    macOS / Linux (zsh / bash)
+                    {t('cliSetup.tabMacLinux')}
                   </button>
                   <button
                     className={`tab-btn ${cliOsTab === 'windows' ? 'active' : ''}`}
                     onClick={() => setCliOsTab('windows')}
                   >
-                    Windows (PowerShell)
+                    {t('cliSetup.tabWindows')}
                   </button>
                   <button
                     className={`tab-btn ${cliOsTab === 'fish' ? 'active' : ''}`}
                     onClick={() => setCliOsTab('fish')}
                   >
-                    Fish
+                    {t('cliSetup.tabFish')}
                   </button>
                 </div>
 
                 {cliOsTab === 'maclinux' && (
                   <>
                     <div className="form-field">
-                      <label>1. Add agy-cpm to PATH (add to ~/.zshrc or ~/.bashrc)</label>
+                      <label>{t('cliSetup.macPathLabel')}</label>
                       <div className="code-block-wrap">
                         <pre className="code-block">
                           {cliSetup.macLinux?.pathExportCmd || cliSetup.pathExportCmd}
@@ -1605,12 +1703,12 @@ export function App() {
                             )
                           }
                         >
-                          {copiedKey === 'mac-path' ? 'Copied' : 'Copy'}
+                          {copiedKey === 'mac-path' ? t('action.copied') : t('action.copy')}
                         </button>
                       </div>
                     </div>
                     <div className="form-field">
-                      <label>2. (Optional) Enable agy shell shim for zsh (~/.zshrc)</label>
+                      <label>{t('cliSetup.macZshShimLabel')}</label>
                       <div className="code-block-wrap">
                         <pre className="code-block">
                           {cliSetup.macLinux?.zshShimCmd || cliSetup.shellShimCmd}
@@ -1625,12 +1723,12 @@ export function App() {
                             )
                           }
                         >
-                          {copiedKey === 'zsh-shim' ? 'Copied' : 'Copy'}
+                          {copiedKey === 'zsh-shim' ? t('action.copied') : t('action.copy')}
                         </button>
                       </div>
                     </div>
                     <div className="form-field">
-                      <label>Or for bash (~/.bashrc)</label>
+                      <label>{t('cliSetup.macBashShimLabel')}</label>
                       <div className="code-block-wrap">
                         <pre className="code-block">
                           {cliSetup.macLinux?.bashShimCmd || 'eval "$(agy-cpm shell-init bash)"'}
@@ -1645,7 +1743,7 @@ export function App() {
                             )
                           }
                         >
-                          {copiedKey === 'bash-shim' ? 'Copied' : 'Copy'}
+                          {copiedKey === 'bash-shim' ? t('action.copied') : t('action.copy')}
                         </button>
                       </div>
                     </div>
@@ -1655,7 +1753,7 @@ export function App() {
                 {cliOsTab === 'windows' && (
                   <>
                     <div className="form-field">
-                      <label>1. Add agy-cpm to your User PATH (PowerShell)</label>
+                      <label>{t('cliSetup.winPathLabel')}</label>
                       <div className="code-block-wrap">
                         <pre className="code-block">
                           {cliSetup.windows?.persistPathCmd || ''}
@@ -1670,12 +1768,12 @@ export function App() {
                             )
                           }
                         >
-                          {copiedKey === 'win-path' ? 'Copied' : 'Copy'}
+                          {copiedKey === 'win-path' ? t('action.copied') : t('action.copy')}
                         </button>
                       </div>
                     </div>
                     <div className="form-field">
-                      <label>2. (Optional) Enable agy PowerShell shim (add to $PROFILE)</label>
+                      <label>{t('cliSetup.winShimLabel')}</label>
                       <div className="code-block-wrap">
                         <pre className="code-block">
                           {cliSetup.windows?.powershellShimCmd || ''}
@@ -1690,7 +1788,7 @@ export function App() {
                             )
                           }
                         >
-                          {copiedKey === 'win-shim' ? 'Copied' : 'Copy'}
+                          {copiedKey === 'win-shim' ? t('action.copied') : t('action.copy')}
                         </button>
                       </div>
                     </div>
@@ -1700,7 +1798,7 @@ export function App() {
                 {cliOsTab === 'fish' && (
                   <>
                     <div className="form-field">
-                      <label>1. Add agy-cpm to PATH (Fish)</label>
+                      <label>{t('cliSetup.fishPathLabel')}</label>
                       <div className="code-block-wrap">
                         <pre className="code-block">
                           {cliSetup.macLinux?.fishPathCmd || ''}
@@ -1712,12 +1810,12 @@ export function App() {
                             handleCopySnippet('fish-path', cliSetup.macLinux?.fishPathCmd || '')
                           }
                         >
-                          {copiedKey === 'fish-path' ? 'Copied' : 'Copy'}
+                          {copiedKey === 'fish-path' ? t('action.copied') : t('action.copy')}
                         </button>
                       </div>
                     </div>
                     <div className="form-field">
-                      <label>2. (Optional) Enable agy shim (~/.config/fish/config.fish)</label>
+                      <label>{t('cliSetup.fishShimLabel')}</label>
                       <div className="code-block-wrap">
                         <pre className="code-block">
                           {cliSetup.macLinux?.fishShimCmd || 'agy-cpm shell-init fish | source'}
@@ -1732,7 +1830,7 @@ export function App() {
                             )
                           }
                         >
-                          {copiedKey === 'fish-shim' ? 'Copied' : 'Copy'}
+                          {copiedKey === 'fish-shim' ? t('action.copied') : t('action.copy')}
                         </button>
                       </div>
                     </div>
@@ -1740,7 +1838,7 @@ export function App() {
                 )}
 
                 <div className="form-field">
-                  <label>Shared State Directory (verify with: agy-cpm doctor)</label>
+                  <label>{t('cliSetup.dataDirLabel')}</label>
                   <div className="code-block-wrap">
                     <pre className="code-block">{cliSetup.dataDir}</pre>
                     <button
@@ -1748,7 +1846,7 @@ export function App() {
                       className="copy-btn"
                       onClick={() => handleCopySnippet('data-dir', cliSetup.dataDir)}
                     >
-                      {copiedKey === 'data-dir' ? 'Copied' : 'Copy'}
+                      {copiedKey === 'data-dir' ? t('action.copied') : t('action.copy')}
                     </button>
                   </div>
                 </div>
@@ -1760,7 +1858,7 @@ export function App() {
             )}
             <div className="modal-footer">
               <button className="btn btn-primary" onClick={() => setShowCliModal(false)}>
-                Done
+                {t('action.done')}
               </button>
             </div>
           </div>

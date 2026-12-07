@@ -91,6 +91,7 @@ Staging into a directory literally named `<targetName>` ensures `agy plugin inst
 ## 4. MCP App & Antigravity Desktop Integration
 
 - **SDK & Lifecycle**: The frontend (`src/ui/App.tsx`) connects via `useApp()` and applies host theming via `useHostStyles(app, app?.getHostContext())` from `@modelcontextprotocol/ext-apps/react`.
+- **Automatic i18n**: `useI18n(app)` (`src/ui/i18n/useI18n.tsx`) reads `app.getHostContext()?.locale` and subscribes via `app.addEventListener('hostcontextchanged', ...)` (without overriding `onhostcontextchanged`), falling back to `navigator.languages` / `navigator.language` and defaulting to `en` across 8 bundled locale dictionaries (`src/ui/i18n/locales/`).
 - **Pre-connect Handler Registration**: `app.ontoolresult` is registered inside `onAppCreated` *before* `connect()` completes so the initial `{}` call to `open_claude_plugins` delivered by Antigravity's sidebar launcher hydrates the UI immediately without an extra round-trip.
 - **Single-File Bundling & CSP**: Antigravity renders MCP Apps in an isolated iframe with `default-src 'none'`. Vite + `vite-plugin-singlefile` inline all JS and CSS into a single `dist/ui/index.html` (~527 KB).
 - **Large Catalog Budget**: Because `claude-plugins-community` contains 2,200+ entries (~1.5 MB raw JSON), `ui_get_marketplace_catalog` strips raw `source` objects and truncates descriptions to 260 characters before returning `structuredContent`, while `App.tsx` renders pages of 60 cards with incremental **Show more** expansion.

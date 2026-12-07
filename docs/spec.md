@@ -131,6 +131,7 @@ All three surfaces (Desktop UI, skills, CLI) share one state directory:
 - Pre-install inspection modal showing compatibility badge, component counts, required MCP variables, issues list, editable install name, and `autoPrefixOnCollision` toggle.
 - Per-card enable/disable toggle switch and **Uninstall** button (direct-installed plugins show a `Direct` badge and `sourceLabel`).
 - **+ Add Marketplace** modal, **+ Add Plugin** modal (supporting both **From Marketplace** with cross-marketplace `Search All` + instant suggestions and **Direct Source (Git / Local)** with optional branch/tag/SHA, subdirectory path, custom install name, collision auto-prefix toggle, and 2-step compatibility preview), and **CLI Setup** modal with **macOS / Linux**, **Windows (PowerShell)**, and **Fish** tabs + copy buttons.
+- **Automatic UI i18n** (`src/ui/i18n/`): Syncs with Antigravity's `hostContext.locale` (and `hostcontextchanged` updates), falls back to browser/OS language (`navigator.languages` / `navigator.language`) when the host omits `locale`, and falls back to `en` for unsupported languages. Supports 8 locales: `en`, `zh-CN`, `zh-TW`, `ja`, `ko`, `es`, `fr`, `de`.
 
 ---
 
