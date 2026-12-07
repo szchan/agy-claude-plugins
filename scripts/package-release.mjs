@@ -94,15 +94,14 @@ try {
   }
 
   if (process.platform === 'win32') {
-    const srcGlob = path.join(tmpRoot, '*');
-    const escapedSrc = srcGlob.replace(/'/g, "''");
+    const escapedSrc = tmpRoot.replace(/'/g, "''");
     const escapedDest = archivePath.replace(/'/g, "''");
     execFileSync(
       'powershell',
       [
         '-NoProfile',
         '-Command',
-        `Compress-Archive -Path '${escapedSrc}' -DestinationPath '${escapedDest}' -Force`,
+        `$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::CreateFromDirectory('${escapedSrc}', '${escapedDest}', [System.IO.Compression.CompressionLevel]::Optimal, $false)`,
       ],
       { stdio: 'inherit', windowsHide: true }
     );

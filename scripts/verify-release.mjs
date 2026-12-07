@@ -106,7 +106,7 @@ try {
       [
         '-NoProfile',
         '-Command',
-        `Expand-Archive -Path '${escapedZip}' -DestinationPath '${escapedDest}' -Force`,
+        `$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory('${escapedZip}', '${escapedDest}')`,
       ],
       { stdio: 'inherit', windowsHide: true }
     );

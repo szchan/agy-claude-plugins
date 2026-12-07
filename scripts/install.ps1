@@ -62,6 +62,19 @@ function Stage-RuntimeFromDir {
     }
 }
 
+function Expand-ZipArchive {
+    param(
+        [string]$ZipPath,
+        [string]$DestDir
+    )
+    if (Test-Path $DestDir) {
+        Remove-Item -Path $DestDir -Recurse -Force
+    }
+    New-Item -ItemType Directory -Path $DestDir -Force | Out-Null
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($ZipPath, $DestDir)
+}
+
 $ScriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
 $LocalRoot = $null
 if ($ScriptDir) {
@@ -103,7 +116,7 @@ try {
         Write-Host "Downloading $Repo@$Ref..."
         Invoke-WebRequest -Uri $ZipUrl -OutFile $ZipPath -UseBasicParsing
         $ExtractDir = Join-Path $TempDir "extract"
-        Expand-Archive -Path $ZipPath -DestinationPath $ExtractDir -Force
+        Expand-ZipArchive -ZipPath $ZipPath -DestDir $ExtractDir
         $SubDir = Get-ChildItem -Path $ExtractDir -Directory | Select-Object -First 1
         if (-not $SubDir -or -not (Test-Path (Join-Path $SubDir.FullName "plugin.json"))) {
             throw "Could not find plugin.json inside downloaded archive."
@@ -151,8 +164,7 @@ try {
             throw "SHA-256 mismatch: expected $ExpectedSha, got $ActualSha"
         }
 
-        New-Item -ItemType Directory -Path $StagedDir -Force | Out-Null
-        Expand-Archive -Path $ZipPath -DestinationPath $StagedDir -Force
+        Expand-ZipArchive -ZipPath $ZipPath -DestDir $StagedDir
         if (-not (Test-Path (Join-Path $StagedDir "plugin.json"))) {
             throw "Extracted release zip is missing plugin.json."
         }
