@@ -1,5 +1,7 @@
 export type MarketplaceSourceType = 'github' | 'url' | 'local';
 
+export const DIRECT_MARKETPLACE_ID = 'direct';
+
 export interface MarketplaceConfig {
   id: string;
   displayName: string;
@@ -34,6 +36,10 @@ export type ClaudePluginSource =
       ref?: string;
       sha?: string;
       path?: string;
+    }
+  | {
+      source: 'local';
+      path: string;
     }
   | {
       source: string;
@@ -130,6 +136,17 @@ export interface InstalledPluginRecord {
   installedAt: string;
   source: ClaudePluginSource;
   compatReport?: CompatReport;
+}
+
+export interface InstalledPluginSummary {
+  installedName: string;
+  originalName: string;
+  marketplaceId: string;
+  version?: string;
+  enabled: boolean;
+  installedAt: string;
+  compatLevel?: CompatLevel;
+  sourceLabel?: string;
 }
 
 export interface AgyInstalledPlugin {

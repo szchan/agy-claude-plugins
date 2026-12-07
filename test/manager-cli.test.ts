@@ -172,6 +172,83 @@ describe('ClaudePluginManager + CLI end-to-end', () => {
         manager
       );
       expect(rmBuiltin.exitCode).toBe(1);
+
+      // 9. Direct local plugin inspect + install + collision handling + list + uninstall
+      const directRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-cpm-direct-'));
+      try {
+        const directPluginDir = path.join(directRoot, 'plugins', 'my-direct');
+        fs.mkdirSync(path.join(directPluginDir, '.claude-plugin'), { recursive: true });
+        fs.mkdirSync(path.join(directPluginDir, 'skills', 'hello'), { recursive: true });
+        fs.writeFileSync(
+          path.join(directPluginDir, '.claude-plugin', 'plugin.json'),
+          JSON.stringify({
+            name: 'linear',
+            version: '2.0.0',
+            description: 'Direct plugin colliding with native linear',
+          })
+        );
+        fs.writeFileSync(
+          path.join(directPluginDir, 'skills', 'hello', 'SKILL.md'),
+          '---\nname: hello\ndescription: Say hello\n---\n\nHello!\n'
+        );
+
+        // Marketplace root without plugin components should fail with actionable error
+        const mpRootInspect = await runCli(['inspect', localMp], manager);
+        expect(mpRootInspect.exitCode).toBe(1);
+        expect(mpRootInspect.stderr).toContain('Add Marketplace');
+
+        // Direct inspect with --subpath and --no-prefix reports collision error
+        const directInspectNoPrefix = await runCli(
+          ['inspect', directRoot, '--subpath', 'plugins/my-direct', '--no-prefix', '--json'],
+          manager
+        );
+        expect(directInspectNoPrefix.exitCode).toBe(0);
+        const inspectedNoPrefix = JSON.parse(directInspectNoPrefix.stdout) as {
+          report: { level: string; issues: Array<{ severity: string; component: string }> };
+        };
+        expect(inspectedNoPrefix.report.level).toBe('unsupported');
+        expect(
+          inspectedNoPrefix.report.issues.some(
+            (i) => i.severity === 'error' && i.component === 'collision'
+          )
+        ).toBe(true);
+
+        // Direct install with --no-prefix aborts on collision error
+        const directInstallNoPrefix = await runCli(
+          ['install', directRoot, '--subpath', 'plugins/my-direct', '--no-prefix'],
+          manager
+        );
+        expect(directInstallNoPrefix.exitCode).toBe(1);
+
+        // Direct install with default auto-prefix succeeds as cc-linear
+        const directInstallRes = await runCli(
+          ['install', directRoot, '--subpath', 'plugins/my-direct'],
+          manager
+        );
+        expect(directInstallRes.exitCode).toBe(0);
+        expect(directInstallRes.stdout).toContain('Installed "cc-linear"');
+        expect(bridge.plugins.has('cc-linear')).toBe(true);
+
+        // list --json includes sourceLabel for direct plugin
+        const listInstalledRes = await runCli(['list', '--json'], manager);
+        expect(listInstalledRes.exitCode).toBe(0);
+        const installedItems = JSON.parse(listInstalledRes.stdout) as Array<{
+          installedName: string;
+          marketplaceId: string;
+          sourceLabel?: string;
+        }>;
+        const directRec = installedItems.find((i) => i.installedName === 'cc-linear');
+        expect(directRec).toBeDefined();
+        expect(directRec?.marketplaceId).toBe('direct');
+        expect(directRec?.sourceLabel).toBe(directPluginDir);
+
+        // Uninstall direct plugin
+        const directUninstall = await runCli(['uninstall', 'cc-linear'], manager);
+        expect(directUninstall.exitCode).toBe(0);
+        expect(bridge.plugins.has('cc-linear')).toBe(false);
+      } finally {
+        fs.rmSync(directRoot, { recursive: true, force: true });
+      }
     } finally {
       fs.rmSync(dataDir, { recursive: true, force: true });
       fs.rmSync(localMp, { recursive: true, force: true });

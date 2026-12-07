@@ -58,7 +58,8 @@ flowchart TB
 | `src/core/types.ts` | Shared TypeScript interfaces for marketplaces, catalog entries, sources, compatibility reports, and installed records. |
 | `src/core/store.ts` | Lazy directory initialization, default marketplace seeding, 15-minute catalog cache read/write, and cross-platform atomic JSON persistence. |
 | `src/core/marketplace.ts` | Input parsing (`parseMarketplaceInput`, `isLocalPathInput`), catalog validation, raw HTTP fetch with Git sparse-clone fallback. |
-| `src/core/fetcher.ts` | Sparse Git checkout (`--depth 1 --filter=blob:none --sparse`), pinned SHA checkout, and local directory copying across all plugin `source` variants. |
+| `src/core/plugin-source.ts` | Direct standalone plugin source parsing (`parseDirectPluginInput`, `parsePluginTargetInput`, `formatPluginSourceLabel`) across GitHub shorthand/URLs, Git/SSH URLs, local paths, and `<plugin>@<marketplace>` targets. |
+| `src/core/fetcher.ts` | Sparse Git checkout (`--depth 1 --filter=blob:none --sparse`), pinned SHA checkout, and local directory copying across both marketplace entries (`fetchPluginSource`) and direct plugin specs (`fetchDirectPluginSource`). |
 | `src/core/fs-utils.ts` | Recursive directory copy (`copyDirSync`) with safe symlink fallback (`copySymlinkOrTarget`) for Windows environments without symlink permission. |
 | `src/core/adapter.ts` | Stages a Claude plugin into a clean `<targetName>` directory, transforms manifest/skills/commands/agents/rules/MCP/hooks, detects collisions, and emits `CompatReport`. |
 | `src/core/agy-bridge.ts` | Resolves `agy` binary across OSes, normalizes child-process `PATH`/`Path`, invokes `agy plugin` subcommands, and parses `agy plugin list --json`. |
@@ -76,8 +77,8 @@ flowchart TB
 
 ### Inspect & Install Pipeline
 ```text
-resolvePluginInMarketplace(plugin, mp)
-  -> fetchPluginSource() [temp dir]
+(marketplace) resolvePluginInMarketplace(plugin, mp) -> fetchPluginSource() [temp dir]
+(direct)      parseDirectPluginInput(source, opts) -> fetchDirectPluginSource() -> buildDirectPluginEntry()
   -> agy.listPlugins()
   -> adaptClaudePlugin() [temp staged dir named <targetName>]
   -> (if inspect) return CompatReport & cleanup

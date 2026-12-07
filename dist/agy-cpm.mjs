@@ -2,7 +2,7 @@ import { createRequire as __createRequire } from 'node:module'; const require = 
 
 // src/cli/index.ts
 import { execFile as execFile4 } from "node:child_process";
-import path7 from "node:path";
+import path9 from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify as promisify4 } from "node:util";
 
@@ -169,6 +169,10 @@ var CliAgyBridge = class {
   }
 };
 
+// src/core/manager.ts
+import fs7 from "node:fs";
+import path8 from "node:path";
+
 // src/core/adapter.ts
 import fs3 from "node:fs";
 import os2 from "node:os";
@@ -211,6 +215,9 @@ function copyDirSync(src, dest, skipNames = /* @__PURE__ */ new Set()) {
     }
   }
 }
+
+// src/core/types.ts
+var DIRECT_MARKETPLACE_ID = "direct";
 
 // src/core/adapter.ts
 var CLAUDE_TOOL_MAP = {
@@ -436,7 +443,7 @@ function adaptClaudePlugin(options) {
     if (displayName) agyManifest.displayName = displayName;
     const version = typeof claudeManifest.version === "string" && claudeManifest.version || entry.version;
     if (version) agyManifest.version = version;
-    const description = typeof claudeManifest.description === "string" && claudeManifest.description || entry.description || `Imported from Claude marketplace "${marketplaceId}".`;
+    const description = typeof claudeManifest.description === "string" && claudeManifest.description || entry.description || (marketplaceId === DIRECT_MARKETPLACE_ID ? "Imported directly into Antigravity." : `Imported from Claude marketplace "${marketplaceId}".`);
     agyManifest.description = description;
     const author = normalizeAuthor(
       claudeManifest.author || entry.author
@@ -856,6 +863,51 @@ async function fetchPluginSource(marketplace, catalog, entry) {
     `Unsupported Claude plugin source type "${String(source.source)}" for plugin "${entry.name}".`
   );
 }
+async function fetchDirectPluginSource(spec) {
+  if (spec.sourceType === "local") {
+    const baseDir = spec.localPath;
+    if (!baseDir) {
+      throw new Error("Local plugin path is missing.");
+    }
+    let targetPath = baseDir;
+    if (spec.subpath) {
+      const subpath = normalizeRelativeSubpath(spec.subpath);
+      assertSafeSubpath(subpath);
+      targetPath = path4.join(baseDir, subpath);
+    }
+    if (!fs4.existsSync(targetPath)) {
+      throw new Error(`Local plugin directory not found: ${targetPath}`);
+    }
+    const stat = fs4.statSync(targetPath);
+    if (!stat.isDirectory()) {
+      throw new Error(`Local plugin path must be a directory: ${targetPath}`);
+    }
+    const tmpRoot = fs4.mkdtempSync(path4.join(os3.tmpdir(), "agy-cpm-local-"));
+    copyDirSync(targetPath, tmpRoot);
+    return {
+      sourceDir: tmpRoot,
+      cleanup: () => fs4.rmSync(tmpRoot, { recursive: true, force: true })
+    };
+  }
+  if (spec.sourceType === "github" && spec.repo) {
+    const repoUrl = `https://github.com/${spec.repo}.git`;
+    return gitSparseFetch({
+      repoUrl,
+      subpath: spec.subpath ? normalizeRelativeSubpath(spec.subpath) : void 0,
+      ref: spec.ref,
+      sha: spec.sha
+    });
+  }
+  if (spec.sourceType === "url" && spec.repoUrl) {
+    return gitSparseFetch({
+      repoUrl: spec.repoUrl,
+      subpath: spec.subpath ? normalizeRelativeSubpath(spec.subpath) : void 0,
+      ref: spec.ref,
+      sha: spec.sha
+    });
+  }
+  throw new Error(`Unsupported direct plugin source type "${spec.sourceType}".`);
+}
 
 // src/core/marketplace.ts
 import fs5 from "node:fs";
@@ -1043,10 +1095,194 @@ async function fetchMarketplaceCatalog(config) {
   );
 }
 
-// src/core/store.ts
-import fs6 from "node:fs";
+// src/core/plugin-source.ts
 import os5 from "node:os";
 import path6 from "node:path";
+function cleanSubpath(subpath) {
+  if (!subpath) return void 0;
+  const trimmed = subpath.trim().replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\/+|\/+$/g, "");
+  return trimmed || void 0;
+}
+function leafNameFromPath(p) {
+  const parts = p.split(/[\\/]/).map((s) => s.trim()).filter(Boolean);
+  return parts.pop() || "plugin";
+}
+function normalizeRefAndSha(ref, sha) {
+  const cleanSha = sha?.trim() || void 0;
+  const cleanRef = ref?.trim() || void 0;
+  if (cleanSha) {
+    return { ref: cleanRef, sha: cleanSha };
+  }
+  if (cleanRef && /^[0-9a-f]{40}$/i.test(cleanRef)) {
+    return { sha: cleanRef };
+  }
+  return { ref: cleanRef };
+}
+function resolveLocalPath(input) {
+  if (input === "~") return os5.homedir();
+  if (input.startsWith("~/") || input.startsWith("~\\")) {
+    return path6.join(os5.homedir(), input.slice(2));
+  }
+  return path6.resolve(input);
+}
+function parseDirectPluginInput(rawInput, opts = {}) {
+  const input = rawInput.trim();
+  if (!input) {
+    throw new Error("Plugin source cannot be empty.");
+  }
+  const explicitSubpath = cleanSubpath(opts.subpath);
+  if (isLocalPathInput(input)) {
+    const resolved = resolveLocalPath(input);
+    const fallbackRaw = explicitSubpath ? leafNameFromPath(explicitSubpath) : leafNameFromPath(resolved);
+    return {
+      kind: "direct",
+      sourceType: "local",
+      localPath: resolved,
+      subpath: explicitSubpath,
+      fallbackName: slugify(fallbackRaw)
+    };
+  }
+  if (/^git@[^:\s]+:.+/i.test(input) || /^ssh:\/\//i.test(input)) {
+    const { ref, sha } = normalizeRefAndSha(opts.ref, opts.sha);
+    const repoPart = input.replace(/\.git$/i, "");
+    const fallbackRaw = explicitSubpath ? leafNameFromPath(explicitSubpath) : leafNameFromPath(repoPart);
+    return {
+      kind: "direct",
+      sourceType: "url",
+      repoUrl: input,
+      ref,
+      sha,
+      subpath: explicitSubpath,
+      fallbackName: slugify(fallbackRaw)
+    };
+  }
+  const ghUrlMatch = input.match(
+    /^https?:\/\/github\.com\/([^/\s]+)\/([^/\s#?]+?)(?:\.git)?(?:\/tree\/([^/\s#?]+)(?:\/([^#?]+?))?)?\/?$/i
+  );
+  if (ghUrlMatch) {
+    const [, owner, repo, urlRef, urlSubpath] = ghUrlMatch;
+    const subpath = explicitSubpath ?? cleanSubpath(urlSubpath);
+    const { ref, sha } = normalizeRefAndSha(opts.ref?.trim() || urlRef, opts.sha);
+    const fallbackRaw = subpath ? leafNameFromPath(subpath) : repo;
+    return {
+      kind: "direct",
+      sourceType: "github",
+      repo: `${owner}/${repo}`,
+      ref,
+      sha,
+      subpath,
+      fallbackName: slugify(fallbackRaw)
+    };
+  }
+  if (/^https?:\/\//i.test(input)) {
+    const urlObj = new URL(input);
+    const base = path6.posix.basename(urlObj.pathname).replace(/\.git$/i, "") || urlObj.hostname;
+    const { ref, sha } = normalizeRefAndSha(opts.ref, opts.sha);
+    const fallbackRaw = explicitSubpath ? leafNameFromPath(explicitSubpath) : base;
+    return {
+      kind: "direct",
+      sourceType: "url",
+      repoUrl: input,
+      ref,
+      sha,
+      subpath: explicitSubpath,
+      fallbackName: slugify(fallbackRaw)
+    };
+  }
+  const shorthandColonMatch = input.match(
+    /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?(?:#([^\s:]+))?(?::([^\s]+))?$/
+  );
+  if (shorthandColonMatch) {
+    const [, owner, repo, parsedRef, parsedSubpath] = shorthandColonMatch;
+    const subpath = explicitSubpath ?? cleanSubpath(parsedSubpath);
+    const { ref, sha } = normalizeRefAndSha(opts.ref?.trim() || parsedRef, opts.sha);
+    const fallbackRaw = subpath ? leafNameFromPath(subpath) : repo;
+    return {
+      kind: "direct",
+      sourceType: "github",
+      repo: `${owner}/${repo}`,
+      ref,
+      sha,
+      subpath,
+      fallbackName: slugify(fallbackRaw)
+    };
+  }
+  const shorthandSlashMatch = input.match(
+    /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/([^\s#]+)(?:#([^\s]+))?$/
+  );
+  if (shorthandSlashMatch) {
+    const [, owner, repo, parsedSubpath, parsedRef] = shorthandSlashMatch;
+    const subpath = explicitSubpath ?? cleanSubpath(parsedSubpath);
+    const { ref, sha } = normalizeRefAndSha(opts.ref?.trim() || parsedRef, opts.sha);
+    const fallbackRaw = subpath ? leafNameFromPath(subpath) : repo;
+    return {
+      kind: "direct",
+      sourceType: "github",
+      repo: `${owner}/${repo}`,
+      ref,
+      sha,
+      subpath,
+      fallbackName: slugify(fallbackRaw)
+    };
+  }
+  throw new Error(
+    `Unsupported plugin source "${input}". Expected GitHub "owner/repo", GitHub URL, Git URL, or local directory path.`
+  );
+}
+function parsePluginTargetInput(rawInput, opts = {}) {
+  const input = rawInput.trim();
+  if (!input) {
+    throw new Error("Plugin target cannot be empty.");
+  }
+  if (isLocalPathInput(input) || /^git@[^:\s]+:.+/i.test(input) || /^ssh:\/\//i.test(input) || /^https?:\/\//i.test(input) || input.includes("/")) {
+    return parseDirectPluginInput(input, {
+      ref: opts.ref,
+      sha: opts.sha,
+      subpath: opts.subpath
+    });
+  }
+  if (input.includes("@")) {
+    const idx = input.lastIndexOf("@");
+    const pluginName = input.slice(0, idx).trim();
+    const marketplaceId = input.slice(idx + 1).trim();
+    if (!pluginName || !marketplaceId) {
+      throw new Error(`Invalid plugin target "${input}". Expected "<plugin>@<marketplace>".`);
+    }
+    return {
+      kind: "marketplace",
+      pluginName,
+      marketplaceId
+    };
+  }
+  return {
+    kind: "marketplace",
+    pluginName: input,
+    marketplaceId: opts.marketplaceId?.trim() || "claude-plugins-official"
+  };
+}
+function formatPluginSourceLabel(record) {
+  if (record.marketplaceId !== DIRECT_MARKETPLACE_ID) {
+    return `${record.originalName}@${record.marketplaceId}`;
+  }
+  const src = record.source;
+  if (src && typeof src === "object") {
+    if (src.source === "github" && typeof src.repo === "string") {
+      return `github:${src.repo}${src.path ? `/${src.path}` : ""}`;
+    }
+    if (src.source === "url" && typeof src.url === "string") {
+      return `${src.url}${src.path ? ` (${src.path})` : ""}`;
+    }
+    if (src.source === "local" && typeof src.path === "string") {
+      return src.path;
+    }
+  }
+  return `${record.originalName}@${record.marketplaceId}`;
+}
+
+// src/core/store.ts
+import fs6 from "node:fs";
+import os6 from "node:os";
+import path7 from "node:path";
 var DEFAULT_MARKETPLACES = [
   {
     id: "claude-plugins-official",
@@ -1067,19 +1303,19 @@ var DEFAULT_MARKETPLACES = [
     addedAt: "2026-01-01T00:00:00.000Z"
   }
 ];
-function resolveDataDir(override, platform = process.platform, env = process.env, homedir = os5.homedir()) {
-  const p = platform === "win32" ? path6.win32 : path6.posix;
+function resolveDataDir(override, platform = process.platform, env = process.env, homedir = os6.homedir()) {
+  const p = platform === "win32" ? path7.win32 : path7.posix;
   if (override) return p.resolve(override);
   if (env.AGY_CPM_DATA_DIR) return p.resolve(env.AGY_CPM_DATA_DIR);
   if (env.XDG_CONFIG_HOME) return p.join(env.XDG_CONFIG_HOME, "agy-claude-plugins");
   if (platform === "win32") {
-    const appData = env.APPDATA || path6.win32.join(homedir, "AppData", "Roaming");
-    return path6.win32.join(appData, "agy-claude-plugins");
+    const appData = env.APPDATA || path7.win32.join(homedir, "AppData", "Roaming");
+    return path7.win32.join(appData, "agy-claude-plugins");
   }
-  return path6.posix.join(homedir, ".config", "agy-claude-plugins");
+  return path7.posix.join(homedir, ".config", "agy-claude-plugins");
 }
 function writeJsonAtomic(filePath, data) {
-  const dir = path6.dirname(filePath);
+  const dir = path7.dirname(filePath);
   fs6.mkdirSync(dir, { recursive: true });
   const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
   fs6.writeFileSync(tmpPath, JSON.stringify(data, null, 2) + "\n", "utf8");
@@ -1111,9 +1347,9 @@ var StateStore = class {
   cacheDir;
   constructor(dataDir) {
     this.dataDir = resolveDataDir(dataDir);
-    this.marketplacesFile = path6.join(this.dataDir, "marketplaces.json");
-    this.installedFile = path6.join(this.dataDir, "installed.json");
-    this.cacheDir = path6.join(this.dataDir, "cache");
+    this.marketplacesFile = path7.join(this.dataDir, "marketplaces.json");
+    this.installedFile = path7.join(this.dataDir, "installed.json");
+    this.cacheDir = path7.join(this.dataDir, "cache");
   }
   listMarketplaces() {
     const stored = readJsonSafe(this.marketplacesFile);
@@ -1158,7 +1394,7 @@ var StateStore = class {
   }
   getCacheFile(marketplaceId) {
     const safeId = marketplaceId.replace(/[^a-zA-Z0-9._-]/g, "_");
-    return path6.join(this.cacheDir, `${safeId}.json`);
+    return path7.join(this.cacheDir, `${safeId}.json`);
   }
   readCatalogCache(marketplaceId) {
     return readJsonSafe(this.getCacheFile(marketplaceId));
@@ -1201,6 +1437,79 @@ var StateStore = class {
 
 // src/core/manager.ts
 var DEFAULT_CACHE_TTL_MS = 15 * 60 * 1e3;
+function readJsonIfExists2(filePath) {
+  try {
+    if (!fs7.existsSync(filePath)) return null;
+    const raw = fs7.readFileSync(filePath, "utf8");
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+function hasPluginComponents(sourceDir) {
+  const candidates = [
+    ".claude-plugin/plugin.json",
+    "plugin.json",
+    "skills",
+    "commands",
+    "agents",
+    "rules",
+    "CLAUDE.md",
+    ".mcp.json",
+    "mcp_config.json",
+    "hooks",
+    "hooks.json"
+  ];
+  return candidates.some((rel) => fs7.existsSync(path8.join(sourceDir, rel)));
+}
+function buildDirectPluginEntry(spec, sourceDir) {
+  const hasMarketplaceManifest = fs7.existsSync(
+    path8.join(sourceDir, ".claude-plugin", "marketplace.json")
+  );
+  if (hasMarketplaceManifest && !hasPluginComponents(sourceDir)) {
+    throw new Error(
+      `The source "${spec.repo || spec.repoUrl || spec.localPath}" appears to be a Claude marketplace (.claude-plugin/marketplace.json), not a single plugin. Add it via "Add Marketplace" instead, or specify a plugin subdirectory via subpath.`
+    );
+  }
+  const manifest = readJsonIfExists2(path8.join(sourceDir, ".claude-plugin", "plugin.json")) || readJsonIfExists2(path8.join(sourceDir, "plugin.json")) || {};
+  const name = typeof manifest.name === "string" && manifest.name.trim() ? manifest.name.trim() : spec.fallbackName;
+  let source;
+  if (spec.sourceType === "github" && spec.repo) {
+    source = {
+      source: "github",
+      repo: spec.repo,
+      ...spec.ref ? { ref: spec.ref } : {},
+      ...spec.sha ? { sha: spec.sha } : {},
+      ...spec.subpath ? { path: spec.subpath } : {}
+    };
+  } else if (spec.sourceType === "url" && spec.repoUrl) {
+    source = {
+      source: "url",
+      url: spec.repoUrl,
+      ...spec.ref ? { ref: spec.ref } : {},
+      ...spec.sha ? { sha: spec.sha } : {},
+      ...spec.subpath ? { path: spec.subpath } : {}
+    };
+  } else {
+    const resolvedLocal = spec.subpath ? path8.join(spec.localPath || "", spec.subpath) : spec.localPath || "";
+    source = {
+      source: "local",
+      path: resolvedLocal
+    };
+  }
+  return {
+    name,
+    displayName: typeof manifest.displayName === "string" ? manifest.displayName : void 0,
+    description: typeof manifest.description === "string" ? manifest.description : void 0,
+    version: typeof manifest.version === "string" ? manifest.version : void 0,
+    author: manifest.author,
+    homepage: typeof manifest.homepage === "string" ? manifest.homepage : void 0,
+    repository: manifest.repository,
+    source,
+    mcpServers: manifest.mcpServers,
+    lspServers: manifest.lspServers
+  };
+}
 function formatAuthor(author) {
   if (!author) return void 0;
   if (typeof author === "string") return author;
@@ -1388,7 +1697,7 @@ var ClaudePluginManager = class {
     }
     return { marketplace: mp, catalog, entry };
   }
-  async inspectPlugin(pluginName, marketplaceId, overrideName) {
+  async inspectPlugin(pluginName, marketplaceId, overrideName, opts = {}) {
     const { marketplace, catalog, entry } = await this.resolvePluginInMarketplace(
       pluginName,
       marketplaceId
@@ -1405,14 +1714,15 @@ var ClaudePluginManager = class {
         existingAgyPlugins: agyPlugins,
         installedRecords: this.store.listInstalledRecords(),
         overrideName,
-        autoPrefixOnCollision: true
+        autoPrefixOnCollision: opts.autoPrefixOnCollision ?? true
       });
       try {
         return {
           plugin: entry,
           marketplaceId,
           targetName: adapted.targetName,
-          report: adapted.report
+          report: adapted.report,
+          sourceLabel: `${entry.name}@${marketplaceId}`
         };
       } finally {
         adapted.cleanup();
@@ -1445,6 +1755,7 @@ var ClaudePluginManager = class {
           const msg = adapted.report.issues.filter((i) => i.severity === "error").map((i) => i.message).join("; ");
           throw new Error(msg);
         }
+        const sourceLabel = `${entry.name}@${marketplaceId}`;
         if (opts.dryRun) {
           return {
             installedName: adapted.targetName,
@@ -1452,7 +1763,8 @@ var ClaudePluginManager = class {
             marketplaceId,
             report: adapted.report,
             cliOutput: "[dry-run] Skipped agy plugin install.",
-            dryRun: true
+            dryRun: true,
+            sourceLabel
           };
         }
         const cliOutput = await this.agy.installPlugin(adapted.stagedDir);
@@ -1471,7 +1783,8 @@ var ClaudePluginManager = class {
           marketplaceId,
           report: adapted.report,
           cliOutput,
-          dryRun: false
+          dryRun: false,
+          sourceLabel
         };
       } finally {
         adapted.cleanup();
@@ -1479,6 +1792,145 @@ var ClaudePluginManager = class {
     } finally {
       fetched.cleanup();
     }
+  }
+  async inspectDirectPlugin(rawSource, opts = {}) {
+    const spec = parseDirectPluginInput(rawSource, {
+      ref: opts.ref,
+      sha: opts.sha,
+      subpath: opts.subpath
+    });
+    const [fetched, agyPlugins] = await Promise.all([
+      fetchDirectPluginSource(spec),
+      this.getSafeAgyPlugins()
+    ]);
+    try {
+      const entry = buildDirectPluginEntry(spec, fetched.sourceDir);
+      const adapted = adaptClaudePlugin({
+        sourceDir: fetched.sourceDir,
+        entry,
+        marketplaceId: DIRECT_MARKETPLACE_ID,
+        existingAgyPlugins: agyPlugins,
+        installedRecords: this.store.listInstalledRecords(),
+        overrideName: opts.targetName,
+        autoPrefixOnCollision: opts.autoPrefixOnCollision ?? true
+      });
+      try {
+        const sourceLabel = formatPluginSourceLabel({
+          originalName: entry.name,
+          marketplaceId: DIRECT_MARKETPLACE_ID,
+          source: entry.source
+        });
+        return {
+          plugin: entry,
+          marketplaceId: DIRECT_MARKETPLACE_ID,
+          targetName: adapted.targetName,
+          report: adapted.report,
+          sourceLabel
+        };
+      } finally {
+        adapted.cleanup();
+      }
+    } finally {
+      fetched.cleanup();
+    }
+  }
+  async installDirectPlugin(rawSource, opts = {}) {
+    const spec = parseDirectPluginInput(rawSource, {
+      ref: opts.ref,
+      sha: opts.sha,
+      subpath: opts.subpath
+    });
+    const [fetched, agyPlugins] = await Promise.all([
+      fetchDirectPluginSource(spec),
+      this.getSafeAgyPlugins()
+    ]);
+    try {
+      const entry = buildDirectPluginEntry(spec, fetched.sourceDir);
+      const adapted = adaptClaudePlugin({
+        sourceDir: fetched.sourceDir,
+        entry,
+        marketplaceId: DIRECT_MARKETPLACE_ID,
+        existingAgyPlugins: agyPlugins,
+        installedRecords: this.store.listInstalledRecords(),
+        overrideName: opts.targetName,
+        autoPrefixOnCollision: opts.autoPrefixOnCollision ?? true
+      });
+      try {
+        if (adapted.report.issues.some((i) => i.severity === "error")) {
+          const msg = adapted.report.issues.filter((i) => i.severity === "error").map((i) => i.message).join("; ");
+          throw new Error(msg);
+        }
+        const sourceLabel = formatPluginSourceLabel({
+          originalName: entry.name,
+          marketplaceId: DIRECT_MARKETPLACE_ID,
+          source: entry.source
+        });
+        if (opts.dryRun) {
+          return {
+            installedName: adapted.targetName,
+            originalName: entry.name,
+            marketplaceId: DIRECT_MARKETPLACE_ID,
+            report: adapted.report,
+            cliOutput: "[dry-run] Skipped agy plugin install.",
+            dryRun: true,
+            sourceLabel
+          };
+        }
+        const cliOutput = await this.agy.installPlugin(adapted.stagedDir);
+        this.store.upsertInstalledRecord({
+          installedName: adapted.targetName,
+          originalName: entry.name,
+          marketplaceId: DIRECT_MARKETPLACE_ID,
+          version: entry.version,
+          installedAt: (/* @__PURE__ */ new Date()).toISOString(),
+          source: entry.source,
+          compatReport: adapted.report
+        });
+        return {
+          installedName: adapted.targetName,
+          originalName: entry.name,
+          marketplaceId: DIRECT_MARKETPLACE_ID,
+          report: adapted.report,
+          cliOutput,
+          dryRun: false,
+          sourceLabel
+        };
+      } finally {
+        adapted.cleanup();
+      }
+    } finally {
+      fetched.cleanup();
+    }
+  }
+  async inspectTarget(target, opts = {}) {
+    const parsed = parsePluginTargetInput(target, {
+      marketplaceId: opts.marketplaceId,
+      ref: opts.ref,
+      sha: opts.sha,
+      subpath: opts.subpath
+    });
+    if (parsed.kind === "direct") {
+      return this.inspectDirectPlugin(target, opts);
+    }
+    return this.inspectPlugin(parsed.pluginName, parsed.marketplaceId, opts.targetName, {
+      autoPrefixOnCollision: opts.autoPrefixOnCollision
+    });
+  }
+  async installTarget(target, opts = {}) {
+    const parsed = parsePluginTargetInput(target, {
+      marketplaceId: opts.marketplaceId,
+      ref: opts.ref,
+      sha: opts.sha,
+      subpath: opts.subpath
+    });
+    if (parsed.kind === "direct") {
+      return this.installDirectPlugin(target, opts);
+    }
+    return this.installPlugin(parsed.pluginName, parsed.marketplaceId, {
+      targetName: opts.targetName,
+      autoPrefixOnCollision: opts.autoPrefixOnCollision,
+      dryRun: opts.dryRun
+    });
   }
   async uninstallPlugin(nameOrOrigin) {
     const records = this.store.listInstalledRecords();
@@ -1523,7 +1975,8 @@ var ClaudePluginManager = class {
         version: rec.version || agyItem.version,
         enabled: agyItem.enabled,
         installedAt: rec.installedAt,
-        compatLevel: rec.compatReport?.level
+        compatLevel: rec.compatReport?.level,
+        sourceLabel: formatPluginSourceLabel(rec)
       });
     }
     return active;
@@ -1651,7 +2104,7 @@ agy() {
 // src/cli/index.ts
 var execFileAsync4 = promisify4(execFile4);
 var __filename = fileURLToPath(import.meta.url);
-var __dirname = path7.dirname(__filename);
+var __dirname = path9.dirname(__filename);
 var HELP_TEXT = `agy-cpm \u2014 Claude Code Plugin Marketplace Manager for Antigravity
 
 Usage:
@@ -1661,8 +2114,8 @@ Usage:
   agy-cpm marketplace update [id]
 
   agy-cpm search [query] [--marketplace <id>] [--json]
-  agy-cpm inspect <plugin>@<marketplace> [--json]
-  agy-cpm install <plugin>[@<marketplace>] [--name <target>] [--no-prefix] [--dry-run]
+  agy-cpm inspect <plugin[@marketplace] | owner/repo | url | path> [--marketplace <id>] [--ref <ref>] [--subpath <dir>] [--name <target>] [--no-prefix] [--json]
+  agy-cpm install <plugin[@marketplace] | owner/repo | url | path> [--marketplace <id>] [--ref <ref>] [--subpath <dir>] [--name <target>] [--no-prefix] [--dry-run]
   agy-cpm uninstall <name>
   agy-cpm enable <name>
   agy-cpm disable <name>
@@ -1676,6 +2129,8 @@ Examples:
   agy-cpm marketplace add anthropics/skills
   agy-cpm search review --marketplace claude-plugins-official
   agy-cpm install code-review@claude-plugins-official
+  agy-cpm install owner/claude-plugin --ref main
+  agy-cpm install ./my-local-plugin --name custom-plugin
   eval "$(agy-cpm shell-init zsh)"                             # macOS / Linux
   Invoke-Expression (& agy-cpm shell-init powershell | Out-String)  # Windows
 `;
@@ -1687,7 +2142,7 @@ function parseFlags(args) {
     if (arg.startsWith("--")) {
       const key = arg.slice(2);
       const next = args[i + 1];
-      if (next && !next.startsWith("--") && ["id", "marketplace", "name", "data-dir"].includes(key)) {
+      if (next && !next.startsWith("--") && ["id", "marketplace", "name", "ref", "subpath", "data-dir"].includes(key)) {
         flags[key] = next;
         i++;
       } else {
@@ -1699,22 +2154,9 @@ function parseFlags(args) {
   }
   return { positional, flags };
 }
-function splitPluginTarget(target) {
-  if (target.includes("@")) {
-    const idx = target.lastIndexOf("@");
-    return {
-      pluginName: target.slice(0, idx),
-      marketplaceId: target.slice(idx + 1)
-    };
-  }
-  return {
-    pluginName: target,
-    marketplaceId: "claude-plugins-official"
-  };
-}
 function resolveBinEntryPath(platform = process.platform) {
   const binName = platform === "win32" ? "agy-cpm.cmd" : "agy-cpm";
-  return path7.resolve(__dirname, "../bin", binName);
+  return path9.resolve(__dirname, "../bin", binName);
 }
 async function checkGitVersion() {
   const candidates = process.platform === "win32" ? ["git"] : ["/usr/bin/git", "/opt/homebrew/bin/git", "/usr/local/bin/git", "git"];
@@ -1882,15 +2324,31 @@ async function runCli(argv, managerOverride) {
     if (cmd === "inspect") {
       const target = positional[1];
       if (!target) {
-        return { exitCode: 1, stdout: "", stderr: "Usage: agy-cpm inspect <plugin>@<marketplace>\n" };
+        return {
+          exitCode: 1,
+          stdout: "",
+          stderr: "Usage: agy-cpm inspect <plugin[@marketplace] | owner/repo | url | path> [--marketplace <id>] [--ref <ref>] [--subpath <dir>] [--name <target>] [--no-prefix] [--json]\n"
+        };
       }
-      const { pluginName, marketplaceId } = splitPluginTarget(target);
-      const res = await manager.inspectPlugin(pluginName, marketplaceId);
+      const marketplaceId = typeof flags.marketplace === "string" ? flags.marketplace : void 0;
+      const ref = typeof flags.ref === "string" ? flags.ref : void 0;
+      const subpath = typeof flags.subpath === "string" ? flags.subpath : void 0;
+      const targetName = typeof flags.name === "string" ? flags.name : void 0;
+      const autoPrefixOnCollision = !flags["no-prefix"];
+      const res = await manager.inspectTarget(target, {
+        marketplaceId,
+        ref,
+        subpath,
+        targetName,
+        autoPrefixOnCollision
+      });
       if (asJson) {
         return { exitCode: 0, stdout: JSON.stringify(res, null, 2) + "\n", stderr: "" };
       }
+      const sourceLabel = res.sourceLabel || `${res.plugin.name}@${res.marketplaceId}`;
       const lines = [
-        `Plugin:        ${pluginName}@${marketplaceId}`,
+        `Plugin:        ${res.plugin.name}`,
+        `Source:        ${sourceLabel}`,
         `Install Name:  ${res.targetName}`,
         `Compatibility: ${res.report.level}`,
         `Components:    ${res.report.components.skills.length} skills, ${res.report.components.commands.length} commands, ${res.report.components.agents.length} agents, ${res.report.components.mcpServers.length} MCP servers`
@@ -1909,14 +2367,19 @@ async function runCli(argv, managerOverride) {
         return {
           exitCode: 1,
           stdout: "",
-          stderr: "Usage: agy-cpm install <plugin>[@<marketplace>] [--name <target>] [--dry-run]\n"
+          stderr: "Usage: agy-cpm install <plugin[@marketplace] | owner/repo | url | path> [--marketplace <id>] [--ref <ref>] [--subpath <dir>] [--name <target>] [--no-prefix] [--dry-run]\n"
         };
       }
-      const { pluginName, marketplaceId } = splitPluginTarget(target);
+      const marketplaceId = typeof flags.marketplace === "string" ? flags.marketplace : void 0;
+      const ref = typeof flags.ref === "string" ? flags.ref : void 0;
+      const subpath = typeof flags.subpath === "string" ? flags.subpath : void 0;
       const targetName = typeof flags.name === "string" ? flags.name : void 0;
       const autoPrefixOnCollision = !flags["no-prefix"];
       const dryRun = Boolean(flags["dry-run"]);
-      const res = await manager.installPlugin(pluginName, marketplaceId, {
+      const res = await manager.installTarget(target, {
+        marketplaceId,
+        ref,
+        subpath,
         targetName,
         autoPrefixOnCollision,
         dryRun
@@ -1924,8 +2387,9 @@ async function runCli(argv, managerOverride) {
       if (asJson) {
         return { exitCode: 0, stdout: JSON.stringify(res, null, 2) + "\n", stderr: "" };
       }
+      const sourceLabel = res.sourceLabel || `${res.originalName}@${res.marketplaceId}`;
       const lines = [
-        `${dryRun ? "[dry-run] Would install" : "Installed"} "${res.installedName}" from ${res.originalName}@${res.marketplaceId} (compatibility: ${res.report.level})`
+        `${dryRun ? "[dry-run] Would install" : "Installed"} "${res.installedName}" from ${sourceLabel} (compatibility: ${res.report.level})`
       ];
       for (const issue of res.report.issues) {
         lines.push(`  [${issue.severity.toUpperCase()}] (${issue.component}) ${issue.message}`);
@@ -1968,7 +2432,7 @@ async function runCli(argv, managerOverride) {
         return { exitCode: 0, stdout: "No Claude plugins installed.\n", stderr: "" };
       }
       const lines = installed.map(
-        (p) => `${p.installedName}	${p.originalName}@${p.marketplaceId}	${p.enabled ? "enabled" : "disabled"}`
+        (p) => `${p.installedName}	${p.sourceLabel || `${p.originalName}@${p.marketplaceId}`}	${p.enabled ? "enabled" : "disabled"}`
       );
       return { exitCode: 0, stdout: lines.join("\n") + "\n", stderr: "" };
     }
@@ -1987,7 +2451,7 @@ async function runCli(argv, managerOverride) {
     };
   }
 }
-var isDirectRun = process.argv[1] && path7.resolve(process.argv[1]) === path7.resolve(__filename);
+var isDirectRun = process.argv[1] && path9.resolve(process.argv[1]) === path9.resolve(__filename);
 if (isDirectRun) {
   runCli(process.argv.slice(2)).then((res) => {
     if (res.stdout) process.stdout.write(res.stdout);

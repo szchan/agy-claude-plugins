@@ -44,6 +44,16 @@ Seeded automatically when `marketplaces.json` does not yet exist:
 2. `{"source": "github", "repo": "owner/repo", "ref"?, "sha"?, "path"?}`
 3. `{"source": "git-subdir", "url": "https://...", "path": "...", "ref"?, "sha"?}`
 4. `{"source": "url", "url": "https://...git", "ref"?, "sha"?, "path"?}`
+5. `{"source": "local", "path": "/abs/path/to/plugin"}` (used for direct local plugin installations with `marketplaceId: "direct"`).
+
+### Direct Standalone Plugin Sources (`parseDirectPluginInput()`)
+In addition to `<plugin>@<marketplace>`, users can inspect and install standalone plugins directly (stored under `marketplaceId: "direct"`, `DIRECT_MARKETPLACE_ID`) from:
+1. **GitHub shorthand**: `owner/repo[#ref][:subpath]` or `owner/repo/subpath[#ref]`
+2. **GitHub URL**: `https://github.com/owner/repo[.git][/tree/<ref>[/<subpath>]]`
+3. **Generic / SSH Git URL**: `https://...`, `ssh://...`, `git@host:owner/repo.git`
+4. **Local directory path**: POSIX (`/path`, `./path`, `../path`, `~/path`, `~`) and Windows (`C:\path`, `D:/path`, `.\path`, `..\path`, `~\path`, `\\server\share\path`)
+- Optional `ref` (40-char hex SHAs are automatically promoted to `sha` checkout), `sha`, and `subpath` are supported across UI, MCP, and CLI.
+- If a direct source contains `.claude-plugin/marketplace.json` with no plugin manifest or components, inspection/installation fails with an actionable message directing the user to **Add Marketplace** or to specify a plugin subdirectory.
 
 ---
 
@@ -103,23 +113,24 @@ All three surfaces (Desktop UI, skills, CLI) share one state directory:
 | `open_claude_plugins` | Model + UI | Opens the sidebar/aux-pane view and returns initial marketplaces + installed summary |
 | `ui_get_state` | App-only (`["app"]`) | Fetch marketplaces, installed Claude plugins, and `dataDir` |
 | `ui_get_marketplace_catalog` | App-only (`["app"]`) | Fetch/refresh catalog (compacted descriptions, omits raw `source`) |
+| `ui_search_plugins` | App-only (`["app"]`) | Search plugins across registered marketplaces (compacted, capped at `limit`, default 25) |
 | `ui_add_marketplace` | App-only (`["app"]`) | Register custom marketplace |
 | `ui_remove_marketplace` | App-only (`["app"]`) | Remove custom marketplace |
-| `ui_inspect_plugin` | App-only (`["app"]`) | Download & run compatibility inspection before install |
-| `ui_install_plugin` | App-only (`["app"]`) | Stage, adapt, and install plugin |
+| `ui_inspect_plugin` | App-only (`["app"]`) | Download & run compatibility inspection before install (marketplace or direct `source` with optional `ref`, `subpath`, `targetName`, `autoPrefixOnCollision`) |
+| `ui_install_plugin` | App-only (`["app"]`) | Stage, adapt, and install plugin (marketplace or direct `source` with optional `ref`, `subpath`, `targetName`, `autoPrefixOnCollision`) |
 | `ui_uninstall_plugin` | App-only (`["app"]`) | Uninstall plugin |
 | `ui_enable_plugin` / `ui_disable_plugin` | App-only (`["app"]`) | Enable or disable installed plugin |
 | `ui_get_cli_setup` | App-only (`["app"]`) | Return OS-specific PATH & shell-shim setup snippets (`macLinux`, `windows`, flat fields) |
 | `claude_marketplace_list` / `add` / `remove` | Model | Marketplace management for `/claude-marketplace` skill |
-| `claude_plugin_search` / `inspect` / `install` / `uninstall` / `toggle` / `list_installed` | Model | Plugin lifecycle for `/claude-plugin` skill |
+| `claude_plugin_search` / `inspect` / `install` / `uninstall` / `toggle` / `list_installed` | Model | Plugin lifecycle for `/claude-plugin` skill (supports both marketplace `<plugin>@<marketplace>` and direct `source`, `ref`, `subpath`, `targetName`, `autoPrefixOnCollision`) |
 
 ### Desktop Sidebar UI Features (`src/ui/App.tsx`)
 - Marketplace tabs (built-in + custom with remove button + **Installed** tab).
 - Live search bar and dynamic category filter chips.
 - Client-side pagination (`60` items per page + **Show more** button).
-- Pre-install inspection modal showing compatibility badge, component counts, issues list, and editable install name.
-- Per-card enable/disable toggle switch and **Uninstall** button.
-- **+ Add Marketplace** modal and **CLI Setup** modal with **macOS / Linux**, **Windows (PowerShell)**, and **Fish** tabs + copy buttons.
+- Pre-install inspection modal showing compatibility badge, component counts, required MCP variables, issues list, editable install name, and `autoPrefixOnCollision` toggle.
+- Per-card enable/disable toggle switch and **Uninstall** button (direct-installed plugins show a `Direct` badge and `sourceLabel`).
+- **+ Add Marketplace** modal, **+ Add Plugin** modal (supporting both **From Marketplace** with cross-marketplace `Search All` + instant suggestions and **Direct Source (Git / Local)** with optional branch/tag/SHA, subdirectory path, custom install name, collision auto-prefix toggle, and 2-step compatibility preview), and **CLI Setup** modal with **macOS / Linux**, **Windows (PowerShell)**, and **Fish** tabs + copy buttons.
 
 ---
 
@@ -135,8 +146,8 @@ All three surfaces (Desktop UI, skills, CLI) share one state directory:
 - `agy-cpm marketplace remove <id>`
 - `agy-cpm marketplace update [id]`
 - `agy-cpm search [query] [--marketplace <id>] [--json]`
-- `agy-cpm inspect <plugin>@<marketplace> [--json]`
-- `agy-cpm install <plugin>[@<marketplace>] [--name <target>] [--no-prefix] [--dry-run]`
+- `agy-cpm inspect <plugin[@marketplace] | owner/repo | url | path> [--marketplace <id>] [--ref <ref>] [--subpath <dir>] [--name <target>] [--no-prefix] [--json]`
+- `agy-cpm install <plugin[@marketplace] | owner/repo | url | path> [--marketplace <id>] [--ref <ref>] [--subpath <dir>] [--name <target>] [--no-prefix] [--dry-run]`
 - `agy-cpm uninstall <name>` | `enable <name>` | `disable <name>` | `list [--json]`
 - `agy-cpm shell-init [zsh|bash|fish|powershell]` (aliases: `pwsh`, `ps1`; defaults via OS/shell detection)
 - `agy-cpm doctor [--json]`

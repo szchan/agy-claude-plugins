@@ -2,15 +2,16 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { copyDirSync } from './fs-utils.js';
-import type {
-  AgyInstalledPlugin,
-  ClaudeAuthor,
-  ClaudeMarketplacePluginEntry,
-  CompatIssue,
-  CompatLevel,
-  CompatReport,
-  InstalledPluginRecord,
-  PluginComponentSummary,
+import {
+  DIRECT_MARKETPLACE_ID,
+  type AgyInstalledPlugin,
+  type ClaudeAuthor,
+  type ClaudeMarketplacePluginEntry,
+  type CompatIssue,
+  type CompatLevel,
+  type CompatReport,
+  type InstalledPluginRecord,
+  type PluginComponentSummary,
 } from './types.js';
 
 export interface AdaptPluginOptions {
@@ -314,7 +315,9 @@ export function adaptClaudePlugin(options: AdaptPluginOptions): AdaptedPluginRes
     const description =
       (typeof claudeManifest.description === 'string' && claudeManifest.description) ||
       entry.description ||
-      `Imported from Claude marketplace "${marketplaceId}".`;
+      (marketplaceId === DIRECT_MARKETPLACE_ID
+        ? 'Imported directly into Antigravity.'
+        : `Imported from Claude marketplace "${marketplaceId}".`);
     agyManifest.description = description;
 
     const author = normalizeAuthor(

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { copyDirSync } from './fs-utils.js';
+import type { ParsedDirectPluginSpec } from './plugin-source.js';
 import type {
   ClaudeMarketplaceCatalog,
   ClaudeMarketplacePluginEntry,
@@ -169,4 +170,55 @@ export async function fetchPluginSource(
   throw new Error(
     `Unsupported Claude plugin source type "${String(source.source)}" for plugin "${entry.name}".`
   );
+}
+
+export async function fetchDirectPluginSource(
+  spec: ParsedDirectPluginSpec
+): Promise<FetchedPluginSource> {
+  if (spec.sourceType === 'local') {
+    const baseDir = spec.localPath;
+    if (!baseDir) {
+      throw new Error('Local plugin path is missing.');
+    }
+    let targetPath = baseDir;
+    if (spec.subpath) {
+      const subpath = normalizeRelativeSubpath(spec.subpath);
+      assertSafeSubpath(subpath);
+      targetPath = path.join(baseDir, subpath);
+    }
+    if (!fs.existsSync(targetPath)) {
+      throw new Error(`Local plugin directory not found: ${targetPath}`);
+    }
+    const stat = fs.statSync(targetPath);
+    if (!stat.isDirectory()) {
+      throw new Error(`Local plugin path must be a directory: ${targetPath}`);
+    }
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-cpm-local-'));
+    copyDirSync(targetPath, tmpRoot);
+    return {
+      sourceDir: tmpRoot,
+      cleanup: () => fs.rmSync(tmpRoot, { recursive: true, force: true }),
+    };
+  }
+
+  if (spec.sourceType === 'github' && spec.repo) {
+    const repoUrl = `https://github.com/${spec.repo}.git`;
+    return gitSparseFetch({
+      repoUrl,
+      subpath: spec.subpath ? normalizeRelativeSubpath(spec.subpath) : undefined,
+      ref: spec.ref,
+      sha: spec.sha,
+    });
+  }
+
+  if (spec.sourceType === 'url' && spec.repoUrl) {
+    return gitSparseFetch({
+      repoUrl: spec.repoUrl,
+      subpath: spec.subpath ? normalizeRelativeSubpath(spec.subpath) : undefined,
+      ref: spec.ref,
+      sha: spec.sha,
+    });
+  }
+
+  throw new Error(`Unsupported direct plugin source type "${spec.sourceType}".`);
 }

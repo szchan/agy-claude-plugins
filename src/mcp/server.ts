@@ -255,20 +255,83 @@ export function createServer(manager = new ClaudePluginManager()): McpServer {
 
   registerAppTool(
     server,
+    'ui_search_plugins',
+    {
+      description: 'Search available plugins across registered Claude marketplaces.',
+      inputSchema: {
+        query: z.string().default(''),
+        marketplaceId: z.string().optional(),
+        limit: z.number().int().min(1).max(100).optional(),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async ({ query, marketplaceId, limit }) => {
+      try {
+        const results = await manager.searchPlugins(query, marketplaceId);
+        const cap = limit ?? 25;
+        const compact = results.slice(0, cap).map(({ source: _source, ...rest }) => ({
+          ...rest,
+          description:
+            rest.description.length > 200
+              ? rest.description.slice(0, 197) + '...'
+              : rest.description,
+        }));
+        return jsonResult(`Found ${results.length} matching plugin(s)`, {
+          total: results.length,
+          plugins: compact,
+        });
+      } catch (err) {
+        return errorResult(err);
+      }
+    }
+  );
+
+  registerAppTool(
+    server,
     'ui_inspect_plugin',
     {
       description: 'Download and inspect a Claude plugin before installing.',
       inputSchema: {
-        pluginName: z.string(),
-        marketplaceId: z.string(),
+        pluginName: z.string().optional(),
+        marketplaceId: z.string().optional(),
+        source: z.string().optional(),
+        ref: z.string().optional(),
+        subpath: z.string().optional(),
         targetName: z.string().optional(),
+        autoPrefixOnCollision: z.boolean().optional(),
       },
       _meta: APP_ONLY_META,
     },
-    async ({ pluginName, marketplaceId, targetName }) => {
+    async ({
+      pluginName,
+      marketplaceId,
+      source,
+      ref,
+      subpath,
+      targetName,
+      autoPrefixOnCollision,
+    }) => {
       try {
-        const inspection = await manager.inspectPlugin(pluginName, marketplaceId, targetName);
-        return jsonResult(`Inspected ${pluginName}@${marketplaceId}`, {
+        const inspection = source?.trim()
+          ? await manager.inspectDirectPlugin(source, {
+              ref,
+              subpath,
+              targetName,
+              autoPrefixOnCollision,
+            })
+          : pluginName?.trim()
+            ? await manager.inspectTarget(pluginName, {
+                marketplaceId,
+                ref,
+                subpath,
+                targetName,
+                autoPrefixOnCollision,
+              })
+            : (() => {
+                throw new Error('Provide either pluginName or source.');
+              })();
+        const label = inspection.sourceLabel || `${inspection.plugin.name}@${inspection.marketplaceId}`;
+        return jsonResult(`Inspected ${label}`, {
           ...inspection,
         });
       } catch (err) {
@@ -283,19 +346,44 @@ export function createServer(manager = new ClaudePluginManager()): McpServer {
     {
       description: 'Install a Claude plugin into Antigravity.',
       inputSchema: {
-        pluginName: z.string(),
-        marketplaceId: z.string(),
+        pluginName: z.string().optional(),
+        marketplaceId: z.string().optional(),
+        source: z.string().optional(),
+        ref: z.string().optional(),
+        subpath: z.string().optional(),
         targetName: z.string().optional(),
         autoPrefixOnCollision: z.boolean().optional(),
       },
       _meta: APP_ONLY_META,
     },
-    async ({ pluginName, marketplaceId, targetName, autoPrefixOnCollision }) => {
+    async ({
+      pluginName,
+      marketplaceId,
+      source,
+      ref,
+      subpath,
+      targetName,
+      autoPrefixOnCollision,
+    }) => {
       try {
-        const result = await manager.installPlugin(pluginName, marketplaceId, {
-          targetName,
-          autoPrefixOnCollision,
-        });
+        const result = source?.trim()
+          ? await manager.installDirectPlugin(source, {
+              ref,
+              subpath,
+              targetName,
+              autoPrefixOnCollision,
+            })
+          : pluginName?.trim()
+            ? await manager.installTarget(pluginName, {
+                marketplaceId,
+                ref,
+                subpath,
+                targetName,
+                autoPrefixOnCollision,
+              })
+            : (() => {
+                throw new Error('Provide either pluginName or source.');
+              })();
         const installed = await manager.listInstalled();
         return jsonResult(`Installed ${result.installedName}`, {
           result,
@@ -526,17 +614,60 @@ export function createServer(manager = new ClaudePluginManager()): McpServer {
     {
       title: 'Inspect Claude Plugin Compatibility',
       description:
-        'Inspect a Claude plugin before installing to see bundled components (skills, commands, agents, MCP, hooks), compatibility report, and name collisions.',
+        'Inspect a Claude plugin before installing (from a marketplace or direct GitHub/Git/local source) to see bundled components (skills, commands, agents, MCP, hooks), compatibility report, and name collisions.',
       inputSchema: {
-        pluginName: z.string().describe('Plugin slug name'),
-        marketplaceId: z.string().describe('Marketplace ID (e.g. claude-plugins-official)'),
+        pluginName: z
+          .string()
+          .optional()
+          .describe('Plugin slug name, "<plugin>@<marketplace>", or direct source'),
+        marketplaceId: z
+          .string()
+          .optional()
+          .describe('Marketplace ID (e.g. claude-plugins-official)'),
+        source: z
+          .string()
+          .optional()
+          .describe('Direct plugin source (GitHub owner/repo, GitHub URL, Git URL, or local directory)'),
+        ref: z.string().optional().describe('Optional branch, tag, or commit SHA for direct Git sources'),
+        subpath: z.string().optional().describe('Optional subdirectory path within direct source'),
+        targetName: z.string().optional().describe('Optional custom install name'),
+        autoPrefixOnCollision: z
+          .boolean()
+          .optional()
+          .describe('Auto-prefix with cc- on collision (default true)'),
       },
     },
-    async ({ pluginName, marketplaceId }) => {
+    async ({
+      pluginName,
+      marketplaceId,
+      source,
+      ref,
+      subpath,
+      targetName,
+      autoPrefixOnCollision,
+    }) => {
       try {
-        const res = await manager.inspectPlugin(pluginName, marketplaceId);
+        const res = source?.trim()
+          ? await manager.inspectDirectPlugin(source, {
+              ref,
+              subpath,
+              targetName,
+              autoPrefixOnCollision,
+            })
+          : pluginName?.trim()
+            ? await manager.inspectTarget(pluginName, {
+                marketplaceId,
+                ref,
+                subpath,
+                targetName,
+                autoPrefixOnCollision,
+              })
+            : (() => {
+                throw new Error('Provide either pluginName or source.');
+              })();
+        const label = res.sourceLabel || `${res.plugin.name}@${res.marketplaceId}`;
         return jsonResult(
-          `Inspection for ${pluginName}@${marketplaceId} -> target "${res.targetName}" (${res.report.level}): ` +
+          `Inspection for ${label} -> target "${res.targetName}" (${res.report.level}): ` +
             `${res.report.components.skills.length} skills, ${res.report.components.commands.length} commands, ` +
             `${res.report.components.agents.length} agents, ${res.report.components.mcpServers.length} MCP servers.`,
           { ...res }
@@ -552,31 +683,57 @@ export function createServer(manager = new ClaudePluginManager()): McpServer {
     {
       title: 'Install Claude Plugin',
       description:
-        'Download, adapt, and install a Claude Code plugin into Antigravity (supports plugin@marketplace or separate arguments).',
+        'Download, adapt, and install a Claude Code plugin into Antigravity from a marketplace (<plugin>@<marketplace>) or directly from GitHub, Git URL, or local directory.',
       inputSchema: {
-        pluginName: z.string().describe('Plugin name or "<plugin>@<marketplace>"'),
+        pluginName: z
+          .string()
+          .optional()
+          .describe('Plugin name, "<plugin>@<marketplace>", or direct source'),
         marketplaceId: z.string().optional().describe('Marketplace ID if not included in pluginName'),
+        source: z
+          .string()
+          .optional()
+          .describe('Direct plugin source (GitHub owner/repo, GitHub URL, Git URL, or local directory)'),
+        ref: z.string().optional().describe('Optional branch, tag, or commit SHA for direct Git sources'),
+        subpath: z.string().optional().describe('Optional subdirectory path within direct source'),
         targetName: z.string().optional().describe('Optional custom install name'),
+        autoPrefixOnCollision: z
+          .boolean()
+          .optional()
+          .describe('Auto-prefix with cc- on collision (default true)'),
       },
     },
-    async ({ pluginName, marketplaceId, targetName }) => {
+    async ({
+      pluginName,
+      marketplaceId,
+      source,
+      ref,
+      subpath,
+      targetName,
+      autoPrefixOnCollision,
+    }) => {
       try {
-        let name = pluginName;
-        let mp = marketplaceId;
-        if (!mp && pluginName.includes('@')) {
-          const idx = pluginName.lastIndexOf('@');
-          name = pluginName.slice(0, idx);
-          mp = pluginName.slice(idx + 1);
-        }
-        if (!mp) {
-          mp = 'claude-plugins-official';
-        }
-        const res = await manager.installPlugin(name, mp, {
-          targetName,
-          autoPrefixOnCollision: true,
-        });
+        const res = source?.trim()
+          ? await manager.installDirectPlugin(source, {
+              ref,
+              subpath,
+              targetName,
+              autoPrefixOnCollision: autoPrefixOnCollision ?? true,
+            })
+          : pluginName?.trim()
+            ? await manager.installTarget(pluginName, {
+                marketplaceId,
+                ref,
+                subpath,
+                targetName,
+                autoPrefixOnCollision: autoPrefixOnCollision ?? true,
+              })
+            : (() => {
+                throw new Error('Provide either pluginName or source.');
+              })();
+        const label = res.sourceLabel || `${res.originalName}@${res.marketplaceId}`;
         return jsonResult(
-          `Installed "${res.installedName}" from ${res.originalName}@${res.marketplaceId} (compatibility: ${res.report.level}).`,
+          `Installed "${res.installedName}" from ${label} (compatibility: ${res.report.level}).`,
           { ...res }
         );
       } catch (err) {

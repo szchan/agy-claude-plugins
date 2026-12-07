@@ -24,8 +24,8 @@ Usage:
   agy-cpm marketplace update [id]
 
   agy-cpm search [query] [--marketplace <id>] [--json]
-  agy-cpm inspect <plugin>@<marketplace> [--json]
-  agy-cpm install <plugin>[@<marketplace>] [--name <target>] [--no-prefix] [--dry-run]
+  agy-cpm inspect <plugin[@marketplace] | owner/repo | url | path> [--marketplace <id>] [--ref <ref>] [--subpath <dir>] [--name <target>] [--no-prefix] [--json]
+  agy-cpm install <plugin[@marketplace] | owner/repo | url | path> [--marketplace <id>] [--ref <ref>] [--subpath <dir>] [--name <target>] [--no-prefix] [--dry-run]
   agy-cpm uninstall <name>
   agy-cpm enable <name>
   agy-cpm disable <name>
@@ -39,6 +39,8 @@ Examples:
   agy-cpm marketplace add anthropics/skills
   agy-cpm search review --marketplace claude-plugins-official
   agy-cpm install code-review@claude-plugins-official
+  agy-cpm install owner/claude-plugin --ref main
+  agy-cpm install ./my-local-plugin --name custom-plugin
   eval "$(agy-cpm shell-init zsh)"                             # macOS / Linux
   Invoke-Expression (& agy-cpm shell-init powershell | Out-String)  # Windows
 `;
@@ -60,7 +62,7 @@ function parseFlags(args: string[]): { positional: string[]; flags: Record<strin
       if (
         next &&
         !next.startsWith('--') &&
-        ['id', 'marketplace', 'name', 'data-dir'].includes(key)
+        ['id', 'marketplace', 'name', 'ref', 'subpath', 'data-dir'].includes(key)
       ) {
         flags[key] = next;
         i++;
@@ -72,20 +74,6 @@ function parseFlags(args: string[]): { positional: string[]; flags: Record<strin
     }
   }
   return { positional, flags };
-}
-
-function splitPluginTarget(target: string): { pluginName: string; marketplaceId: string } {
-  if (target.includes('@')) {
-    const idx = target.lastIndexOf('@');
-    return {
-      pluginName: target.slice(0, idx),
-      marketplaceId: target.slice(idx + 1),
-    };
-  }
-  return {
-    pluginName: target,
-    marketplaceId: 'claude-plugins-official',
-  };
 }
 
 function resolveBinEntryPath(platform: NodeJS.Platform = process.platform): string {
@@ -279,15 +267,34 @@ export async function runCli(
     if (cmd === 'inspect') {
       const target = positional[1];
       if (!target) {
-        return { exitCode: 1, stdout: '', stderr: 'Usage: agy-cpm inspect <plugin>@<marketplace>\n' };
+        return {
+          exitCode: 1,
+          stdout: '',
+          stderr:
+            'Usage: agy-cpm inspect <plugin[@marketplace] | owner/repo | url | path> [--marketplace <id>] [--ref <ref>] [--subpath <dir>] [--name <target>] [--no-prefix] [--json]\n',
+        };
       }
-      const { pluginName, marketplaceId } = splitPluginTarget(target);
-      const res = await manager.inspectPlugin(pluginName, marketplaceId);
+      const marketplaceId =
+        typeof flags.marketplace === 'string' ? flags.marketplace : undefined;
+      const ref = typeof flags.ref === 'string' ? flags.ref : undefined;
+      const subpath = typeof flags.subpath === 'string' ? flags.subpath : undefined;
+      const targetName = typeof flags.name === 'string' ? flags.name : undefined;
+      const autoPrefixOnCollision = !flags['no-prefix'];
+
+      const res = await manager.inspectTarget(target, {
+        marketplaceId,
+        ref,
+        subpath,
+        targetName,
+        autoPrefixOnCollision,
+      });
       if (asJson) {
         return { exitCode: 0, stdout: JSON.stringify(res, null, 2) + '\n', stderr: '' };
       }
+      const sourceLabel = res.sourceLabel || `${res.plugin.name}@${res.marketplaceId}`;
       const lines = [
-        `Plugin:        ${pluginName}@${marketplaceId}`,
+        `Plugin:        ${res.plugin.name}`,
+        `Source:        ${sourceLabel}`,
         `Install Name:  ${res.targetName}`,
         `Compatibility: ${res.report.level}`,
         `Components:    ${res.report.components.skills.length} skills, ${res.report.components.commands.length} commands, ${res.report.components.agents.length} agents, ${res.report.components.mcpServers.length} MCP servers`,
@@ -307,15 +314,22 @@ export async function runCli(
         return {
           exitCode: 1,
           stdout: '',
-          stderr: 'Usage: agy-cpm install <plugin>[@<marketplace>] [--name <target>] [--dry-run]\n',
+          stderr:
+            'Usage: agy-cpm install <plugin[@marketplace] | owner/repo | url | path> [--marketplace <id>] [--ref <ref>] [--subpath <dir>] [--name <target>] [--no-prefix] [--dry-run]\n',
         };
       }
-      const { pluginName, marketplaceId } = splitPluginTarget(target);
+      const marketplaceId =
+        typeof flags.marketplace === 'string' ? flags.marketplace : undefined;
+      const ref = typeof flags.ref === 'string' ? flags.ref : undefined;
+      const subpath = typeof flags.subpath === 'string' ? flags.subpath : undefined;
       const targetName = typeof flags.name === 'string' ? flags.name : undefined;
       const autoPrefixOnCollision = !flags['no-prefix'];
       const dryRun = Boolean(flags['dry-run']);
 
-      const res = await manager.installPlugin(pluginName, marketplaceId, {
+      const res = await manager.installTarget(target, {
+        marketplaceId,
+        ref,
+        subpath,
         targetName,
         autoPrefixOnCollision,
         dryRun,
@@ -323,8 +337,9 @@ export async function runCli(
       if (asJson) {
         return { exitCode: 0, stdout: JSON.stringify(res, null, 2) + '\n', stderr: '' };
       }
+      const sourceLabel = res.sourceLabel || `${res.originalName}@${res.marketplaceId}`;
       const lines = [
-        `${dryRun ? '[dry-run] Would install' : 'Installed'} "${res.installedName}" from ${res.originalName}@${res.marketplaceId} (compatibility: ${res.report.level})`,
+        `${dryRun ? '[dry-run] Would install' : 'Installed'} "${res.installedName}" from ${sourceLabel} (compatibility: ${res.report.level})`,
       ];
       for (const issue of res.report.issues) {
         lines.push(`  [${issue.severity.toUpperCase()}] (${issue.component}) ${issue.message}`);
@@ -369,7 +384,7 @@ export async function runCli(
       }
       const lines = installed.map(
         (p) =>
-          `${p.installedName}\t${p.originalName}@${p.marketplaceId}\t${p.enabled ? 'enabled' : 'disabled'}`
+          `${p.installedName}\t${p.sourceLabel || `${p.originalName}@${p.marketplaceId}`}\t${p.enabled ? 'enabled' : 'disabled'}`
       );
       return { exitCode: 0, stdout: lines.join('\n') + '\n', stderr: '' };
     }
